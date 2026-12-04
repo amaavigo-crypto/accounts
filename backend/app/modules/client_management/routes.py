@@ -115,6 +115,8 @@ def update_onboarding_stage(client_id: int, stage: str, tenant_id: int, company_
     if stage not in allowed:
         raise HTTPException(status_code=400, detail="Invalid onboarding stage")
     if stage == "ACTIVE":
+        if not client.finance_approved_at:
+            raise HTTPException(status_code=400, detail="Finance approval is required before activation")
         if not client.billing_profile or not client.billing_profile.billing_email:
             raise HTTPException(status_code=400, detail="Billing email is required before activation")
         if not client.credit_terms or client.credit_terms.approval_status != "APPROVED":
@@ -130,6 +132,23 @@ def update_onboarding_stage(client_id: int, stage: str, tenant_id: int, company_
         client.status = "DRAFT"
     db.commit()
     return {"message":"Onboarding stage updated","stage":stage,"status":client.status}
+
+@router.post("/{client_id}/approve-finance")
+def approve_client_finance(client_id: int, approved_by: str, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+    client = _find_client(db, client_id, tenant_id, company_id)
+    if not client.billing_profile or not client.billing_profile.billing_email:
+        raise HTTPException(status_code=400, detail="Billing email is required")
+    if not client.documents or not any(doc.verification_status == "VERIFIED" for doc in client.documents):
+        raise HTTPException(status_code=400, detail="At least one KYC document must be verified")
+    if not client.credit_terms or client.credit_terms.approval_status != "APPROVED":
+        raise HTTPException(status_code=400, detail="Credit terms must be approved first")
+    client.finance_approved_by = approved_by
+    client.finance_approved_at = datetime.utcnow()
+    client.onboarding_stage = "TALLY_MAPPING"
+    client.status = "PENDING_APPROVAL"
+    db.commit()
+    return {"message": "Finance approval recorded; complete Tally mapping before activation"}
+
 
 @router.post("/{client_id}/approve-credit")
 def approve_credit_terms(client_id: int, approved_by: str, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
