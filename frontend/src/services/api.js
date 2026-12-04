@@ -318,8 +318,8 @@ export async function createProforma(data) {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
-export async function updateProformaStatus(id, status) {
-  const response = await fetch(PROFORMAS_API + "/" + id + "/status" + params, { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status}) });
+export async function updateProformaStatus(id, status, action_by, reason = null) {
+  const response = await fetch(PROFORMAS_API + "/" + id + "/status" + params, { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status, action_by, reason}) });
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
