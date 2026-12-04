@@ -1839,7 +1839,7 @@ function App() {
         )}
 
         {activePage === "clients" && (
-          <section className="table-card">
+          <section className="table-card client-section">
             <div className="section-header">
               <div><h2>Client Management</h2><p>Client master, billing details and onboarding status</p></div>
               <button type="button" onClick={() => { setEditingClientId(null); setClientForm({ client_code:"", legal_name:"", trade_name:"", country:"India", billing_email:"", billing_phone:"", accounts_email:"", gstin:"", pan:"", billing_address:"", service_address:"", currency:"INR", invoice_frequency:"Monthly", payment_terms_days:30 }); }}>New Client</button>
