@@ -1,4 +1,3 @@
-
 # Shared models
 from app.shared import models as shared_models
 
@@ -13,3 +12,6 @@ from app.modules.invoice_processing import models as invoice_models
 
 # Client Management models
 from app.modules.client_management import models as client_models
+
+# Proforma Invoice models
+from app.modules.proforma_invoices import models as proforma_models
