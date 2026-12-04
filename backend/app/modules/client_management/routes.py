@@ -123,6 +123,13 @@ def update_onboarding_stage(client_id: int, stage: str, tenant_id: int, company_
             raise HTTPException(status_code=400, detail="Credit terms must be approved before activation")
         if not client.tally_mapping or client.tally_mapping.mapping_status != "MAPPED":
             raise HTTPException(status_code=400, detail="Tally mapping must be completed before activation")
+    if stage == "COMMERCIAL_VALIDATION" and (not client.documents or not any(doc.verification_status == "VERIFIED" for doc in client.documents)):
+        raise HTTPException(status_code=400, detail="Verify at least one client document before completing KYC")
+    if stage == "CREDIT_TERMS":
+        if client.onboarding_stage != "COMMERCIAL_VALIDATION":
+            raise HTTPException(status_code=400, detail="Complete commercial validation first")
+        if not client.billing_profile or not client.billing_profile.billing_email:
+            raise HTTPException(status_code=400, detail="Billing email is required before credit terms")
     client.onboarding_stage = stage
     if stage == "ACTIVE":
         client.status = "ACTIVE"
@@ -156,8 +163,9 @@ def approve_credit_terms(client_id: int, approved_by: str, tenant_id: int, compa
     client.credit_terms.approval_status = "APPROVED"
     client.credit_terms.approved_by = approved_by
     client.credit_terms.approved_at = datetime.utcnow()
+    client.onboarding_stage = "FINANCE_APPROVAL"
     db.commit()
-    return {"message":"Credit terms approved"}
+    return {"message":"Credit terms approved; finance approval is next"}
 
 @router.put("/{client_id}/tally-mapping")
 def update_tally_mapping(client_id: int, data: ClientTallyMappingUpdate, mapped_by: str, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
@@ -170,8 +178,11 @@ def update_tally_mapping(client_id: int, data: ClientTallyMappingUpdate, mapped_
         client.tally_mapping.mapping_status = "MAPPED"
         client.tally_mapping.mapped_by = mapped_by
         client.tally_mapping.mapped_at = datetime.utcnow()
+        if client.finance_approved_at and client.credit_terms and client.credit_terms.approval_status == "APPROVED" and client.billing_profile and client.billing_profile.billing_email:
+            client.onboarding_stage = "ACTIVE"
+            client.status = "ACTIVE"
     db.commit()
-    return {"message":"Tally mapping saved","mapping_status":client.tally_mapping.mapping_status}
+    return {"message":"Tally mapping saved","mapping_status":client.tally_mapping.mapping_status,"onboarding_stage":client.onboarding_stage}
 
 @router.post("/{client_id}/documents")
 async def upload_client_document(client_id: int, tenant_id: int, company_id: int,
