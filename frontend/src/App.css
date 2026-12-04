@@ -502,3 +502,12 @@ th {
   font-size: 12px;
   color: #667085;
 }
+
+.client-workflow-panel{padding:16px;background:#f8f9fc;border:1px solid #e2e7ef;border-radius:8px}
+.client-workflow-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.client-workflow-heading span{font-size:12px;color:#596579;background:#e8edf5;padding:5px 9px;border-radius:20px}
+.client-workflow-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.client-document-list{margin-top:14px;padding-top:12px;border-top:1px solid #e2e7ef;font-size:13px}
+.client-document-list>div{margin-top:8px;color:#596579}
+.client-document-list button{margin-left:8px}
+.client-active-note{color:#16804a;font-weight:600}
