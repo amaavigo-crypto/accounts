@@ -112,11 +112,13 @@ function App() {
         billsData,
         vendorsData,
         invoicesData,
+        clientsData,
       ] = await Promise.all([
         getDashboard(),
         getBills(),
         getVendors(),
         getInvoices(),
+        getClients(),
       ]);
 
       setDashboard(dashboardData);
