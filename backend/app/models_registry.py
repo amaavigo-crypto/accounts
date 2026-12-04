@@ -10,3 +10,6 @@ from app.modules.accounts_payable import models as ap_models
 
 # Invoice Processing models
 from app.modules.invoice_processing import models as invoice_models
+
+# Client Management models
+from app.modules.client_management import models as client_models
