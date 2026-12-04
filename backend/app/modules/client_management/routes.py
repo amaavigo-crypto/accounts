@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import datetime
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.modules.client_management.models import (
@@ -183,6 +184,22 @@ async def upload_client_document(client_id: int, tenant_id: int, company_id: int
 def list_client_documents(client_id: int, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
     client = _find_client(db, client_id, tenant_id, company_id)
     return client.documents
+
+@router.get("/{client_id}/documents/{document_id}/file")
+def download_client_document(client_id: int, document_id: int, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+    client = _find_client(db, client_id, tenant_id, company_id)
+    document = db.query(ClientKYCDocument).filter(
+        ClientKYCDocument.id == document_id, ClientKYCDocument.client_id == client.id
+    ).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found")
+    root = UPLOAD_ROOT.resolve()
+    path = (root / document.storage_key).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Document file not found")
+    return FileResponse(path, media_type=document.content_type or "application/octet-stream",
+        filename=document.original_filename)
+
 
 @router.patch("/{client_id}/documents/{document_id}")
 def update_document_status(client_id: int, document_id: int, verification_status: str,
