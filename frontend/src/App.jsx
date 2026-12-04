@@ -1877,7 +1877,7 @@ function App() {
               <div className="bill-actions"><button disabled={loading} type="submit">{loading ? "Saving..." : editingClientId ? "Update Client" : "Create Client"}</button><button type="button" onClick={()=>setEditingClientId(null)}>Clear</button></div>
             </form>
             <table><thead><tr><th>Code</th><th>Client</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Stage</th><th>Actions</th></tr></thead>
-              <tbody>{clients.map(client=><tr key={client.id}>
+              <tbody>{clients.map(client=><><tr key={client.id}>
                 <td>{client.client_code}</td><td>{client.legal_name}</td><td>{client.country}</td><td>{client.billing_profile?.billing_email || "-"}</td><td>{client.tax_profile?.gstin || "-"}</td><td>{client.onboarding_stage}</td>
                 <td><div className="client-actions">
                   <button type="button" onClick={()=>setExpandedClientId(expandedClientId===client.id?null:client.id)}>{expandedClientId===client.id?"Close":"View"}</button>
@@ -1895,7 +1895,7 @@ function App() {
                     {client.onboarding_stage==="ACTIVE" && <span className="client-active-note">Client onboarding is complete.</span>}
                   </div>
                   <div className="client-document-list"><strong>Documents</strong>{(client.documents||[]).length===0?<p>No documents uploaded.</p>:(client.documents||[]).map(doc=><div key={doc.id}>{doc.original_filename} — {doc.verification_status} {doc.verification_status!=="VERIFIED"&&<button type="button" onClick={async()=>{try{await updateClientDocumentStatus(client.id,doc.id,"VERIFIED");setSuccess("Document marked verified.");await loadData();}catch(err){setError(err.message);}}}>Mark verified</button>}</div>)}</div>
-                </div></td></tr>}}
+                </div></td></tr>}</>)}
                 {clients.length===0 && <tr><td colSpan="7">No clients created yet.</td></tr>}
               </tbody></table>
           </section>
