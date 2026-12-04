@@ -39,10 +39,6 @@ def _validate_registration(gstin, pan, country):
         if pan and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan.strip().upper()):
             raise HTTPException(status_code=400, detail="PAN format appears invalid")
 
-@router.get("/")
-def list_clients(tenant_id: int, company_id: int, search: str = "", status: str = ""):
-    raise HTTPException(status_code=500, detail="Database dependency not configured")
-
 @router.get("/{client_id}")
 def get_client(client_id: int, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
     return _find_client(db, client_id, tenant_id, company_id)
