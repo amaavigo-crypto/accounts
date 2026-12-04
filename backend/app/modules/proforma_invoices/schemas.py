@@ -25,3 +25,5 @@ class ProformaCreate(BaseModel):
 
 class ProformaStatusUpdate(BaseModel):
     status: str
+    action_by: str = Field(default="Demo User", min_length=1, max_length=150)
+    reason: Optional[str] = Field(default=None, max_length=2000)
