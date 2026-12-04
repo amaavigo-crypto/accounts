@@ -22,6 +22,11 @@ import {
   getInvoiceReview,
   saveInvoiceReview,
   approveInvoice,
+  getClients,
+  createClient,
+  updateClient,
+  uploadClientDocument,
+  updateClientStage,
 } from "./services/api";
 import "./App.css";
 
@@ -55,6 +60,10 @@ function App() {
   const [dashboard, setDashboard] = useState({});
   const [bills, setBills] = useState([]);
   const [vendors, setVendors] = useState([]);
+  const [clients, setClients] = useState([]);
+  const [clientForm, setClientForm] = useState({ client_code: "", legal_name: "", trade_name: "", country: "India", billing_email: "", billing_phone: "", accounts_email: "", gstin: "", pan: "", billing_address: "", service_address: "", currency: "INR", invoice_frequency: "Monthly", payment_terms_days: 30 });
+  const [editingClientId, setEditingClientId] = useState(null);
+  const [clientDocument, setClientDocument] = useState(null);
   const [invoices, setInvoices] = useState([]);
   const [invoiceFile, setInvoiceFile] = useState(null);
   const [invoiceReview, setInvoiceReview] = useState(null);
@@ -110,6 +119,7 @@ function App() {
       setBills(billsData);
       setVendors(vendorsData);
       setInvoices(invoicesData);
+      setClients(clientsData);
       setError("");
     } catch (err) {
       setError("Could not load data. Check whether the backend is running.");
@@ -1050,6 +1060,10 @@ function App() {
           Vendor Management
         </div>
 
+        <div className={`nav-item ${activePage === "clients" ? "active" : ""}`} onClick={() => navigateTo("clients")}>
+          Client Management
+        </div>
+
       </aside>
 
       {/* MAIN CONTENT */}
@@ -1813,6 +1827,52 @@ function App() {
                 )}
               </tbody>
             </table>
+          </section>
+        )}
+
+        {activePage === "clients" && (
+          <section className="table-card">
+            <div className="section-header">
+              <div><h2>Client Management</h2><p>Client master, billing details and onboarding status</p></div>
+              <button type="button" onClick={() => { setEditingClientId(null); setClientForm({ client_code:"", legal_name:"", trade_name:"", country:"India", billing_email:"", billing_phone:"", accounts_email:"", gstin:"", pan:"", billing_address:"", service_address:"", currency:"INR", invoice_frequency:"Monthly", payment_terms_days:30 }); }}>New Client</button>
+            </div>
+            <form className="form-card" onSubmit={async (e) => {
+              e.preventDefault(); setLoading(true); setError(""); setSuccess("");
+              try {
+                const payload = { ...clientForm, billing_email: clientForm.billing_email || null, accounts_email: clientForm.accounts_email || null, credit_limit: null };
+                if (editingClientId) await updateClient(editingClientId, payload); else await createClient(payload);
+                setSuccess(editingClientId ? "Client updated." : "Client created.");
+                setEditingClientId(null); await loadData();
+              } catch (err) { setError(err.message || "Could not save client."); } finally { setLoading(false); }
+            }}>
+              <div className="form-grid">
+                <div><label>Client Code *</label><input value={clientForm.client_code} disabled={Boolean(editingClientId)} required onChange={e=>setClientForm({...clientForm,client_code:e.target.value})}/></div>
+                <div><label>Legal Name *</label><input value={clientForm.legal_name} required onChange={e=>setClientForm({...clientForm,legal_name:e.target.value})}/></div>
+                <div><label>Trade Name</label><input value={clientForm.trade_name} onChange={e=>setClientForm({...clientForm,trade_name:e.target.value})}/></div>
+                <div><label>Country</label><input value={clientForm.country} onChange={e=>setClientForm({...clientForm,country:e.target.value})}/></div>
+                <div><label>Billing Email</label><input type="email" value={clientForm.billing_email} onChange={e=>setClientForm({...clientForm,billing_email:e.target.value})}/></div>
+                <div><label>Billing Phone</label><input value={clientForm.billing_phone} onChange={e=>setClientForm({...clientForm,billing_phone:e.target.value})}/></div>
+                <div><label>Accounts Email</label><input type="email" value={clientForm.accounts_email} onChange={e=>setClientForm({...clientForm,accounts_email:e.target.value})}/></div>
+                <div><label>GSTIN</label><input value={clientForm.gstin} onChange={e=>setClientForm({...clientForm,gstin:e.target.value.toUpperCase()})}/></div>
+                <div><label>PAN</label><input value={clientForm.pan} onChange={e=>setClientForm({...clientForm,pan:e.target.value.toUpperCase()})}/></div>
+                <div><label>Currency</label><input maxLength="3" value={clientForm.currency} onChange={e=>setClientForm({...clientForm,currency:e.target.value.toUpperCase()})}/></div>
+                <div><label>Invoice Frequency</label><select value={clientForm.invoice_frequency} onChange={e=>setClientForm({...clientForm,invoice_frequency:e.target.value})}><option>Monthly</option><option>Weekly</option><option>Quarterly</option><option>Annually</option><option>Milestone</option></select></div>
+                <div><label>Payment Terms (days)</label><input type="number" min="0" value={clientForm.payment_terms_days} onChange={e=>setClientForm({...clientForm,payment_terms_days:Number(e.target.value)})}/></div>
+              </div>
+              <label>Billing Address</label><textarea value={clientForm.billing_address} onChange={e=>setClientForm({...clientForm,billing_address:e.target.value})}/>
+              <label>Service Address</label><textarea value={clientForm.service_address} onChange={e=>setClientForm({...clientForm,service_address:e.target.value})}/>
+              <div className="bill-actions"><button disabled={loading} type="submit">{loading ? "Saving..." : editingClientId ? "Update Client" : "Create Client"}</button><button type="button" onClick={()=>setEditingClientId(null)}>Clear</button></div>
+            </form>
+            <table><thead><tr><th>Code</th><th>Client</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Stage</th><th>Actions</th></tr></thead>
+              <tbody>{clients.map(client=><tr key={client.id}>
+                <td>{client.client_code}</td><td>{client.legal_name}</td><td>{client.country}</td><td>{client.billing_profile?.billing_email || "-"}</td><td>{client.tax_profile?.gstin || "-"}</td><td>{client.onboarding_stage}</td>
+                <td className="bill-actions">
+                  <button type="button" onClick={()=>{setEditingClientId(client.id);setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});}}>Edit</button>
+                  <select aria-label="Onboarding stage" defaultValue="" onChange={async e=>{if(!e.target.value)return;try{await updateClientStage(client.id,e.target.value);setSuccess("Client stage updated.");await loadData();}catch(err){setError(err.message);}}}><option value="">Move stage...</option><option value="KYC">KYC</option><option value="COMMERCIAL_VALIDATION">Commercial validation</option><option value="CREDIT_TERMS">Credit terms</option><option value="FINANCE_APPROVAL">Finance approval</option><option value="TALLY_MAPPING">Tally mapping</option><option value="ACTIVE">Activate</option></select>
+                  <label className="muted">Upload document</label><input type="file" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{await uploadClientDocument(client.id,"KYC_OR_CONTRACT",f);setSuccess("Client document uploaded.");await loadData();}catch(err){setError(err.message);}}}/>
+                </td></tr>)}
+                {clients.length===0 && <tr><td colSpan="7">No clients created yet.</td></tr>}
+              </tbody></table>
           </section>
         )}
       </main>
