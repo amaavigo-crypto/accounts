@@ -1,0 +1,171 @@
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session, joinedload
+
+from app.database import get_db
+from app.modules.client_management.models import Client
+from app.modules.accounts_receivable.models import ARInvoice
+from app.modules.accounts_receivable.schemas import ARInvoiceCreate
+
+router = APIRouter(
+    prefix="/api/receivables",
+    tags=["Accounts Receivable"]
+)
+
+
+def _invoice_query(db: Session, tenant_id: int, company_id: int):
+    return db.query(ARInvoice).options(
+        joinedload(ARInvoice.client)
+    ).filter(
+        ARInvoice.tenant_id == tenant_id,
+        ARInvoice.company_id == company_id
+    )
+
+
+def _serialize_invoice(invoice: ARInvoice):
+    today = date.today()
+    balance = Decimal(str(invoice.outstanding_amount or 0))
+
+    if invoice.status == "CANCELLED":
+        status = "CANCELLED"
+    elif balance <= 0:
+        status = "PAID"
+    elif invoice.due_date < today:
+        status = "OVERDUE"
+    elif invoice.amount_received > 0:
+        status = "PARTIALLY_PAID"
+    else:
+        status = "OPEN"
+
+    return {
+        "id": invoice.id,
+        "client_id": invoice.client_id,
+        "client_name": invoice.client_name,
+        "source_system": invoice.source_system,
+        "source_reference": invoice.source_reference,
+        "invoice_number": invoice.invoice_number,
+        "invoice_date": invoice.invoice_date,
+        "due_date": invoice.due_date,
+        "currency": invoice.currency,
+        "invoice_amount": invoice.invoice_amount,
+        "amount_received": invoice.amount_received,
+        "outstanding_amount": invoice.outstanding_amount,
+        "status": status,
+        "days_overdue": max((today - invoice.due_date).days, 0) if balance > 0 else 0,
+        "notes": invoice.notes,
+        "created_at": invoice.created_at,
+    }
+
+
+@router.post("/invoices", status_code=201)
+def create_ar_invoice(
+    data: ARInvoiceCreate,
+    tenant_id: int,
+    company_id: int,
+    db: Session = Depends(get_db)
+):
+    if data.due_date < data.invoice_date:
+        raise HTTPException(status_code=400, detail="Due date cannot be before invoice date")
+
+    client = db.query(Client).filter(
+        Client.id == data.client_id,
+        Client.tenant_id == tenant_id,
+        Client.company_id == company_id
+    ).first()
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found in this company")
+
+    invoice_number = data.invoice_number.strip()
+    if not invoice_number:
+        raise HTTPException(status_code=400, detail="Invoice number is required")
+
+    existing = db.query(ARInvoice).filter(
+        ARInvoice.tenant_id == tenant_id,
+        ARInvoice.company_id == company_id,
+        ARInvoice.client_id == data.client_id,
+        ARInvoice.invoice_number == invoice_number
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="This invoice is already registered in Accounts Receivable")
+
+    if data.source_reference:
+        source_duplicate = db.query(ARInvoice).filter(
+            ARInvoice.tenant_id == tenant_id,
+            ARInvoice.company_id == company_id,
+            ARInvoice.source_system == data.source_system,
+            ARInvoice.source_reference == data.source_reference.strip()
+        ).first()
+        if source_duplicate:
+            raise HTTPException(status_code=409, detail="This source invoice has already been imported")
+
+    amount = Decimal(data.invoice_amount).quantize(Decimal("0.01"))
+    invoice = ARInvoice(
+        tenant_id=tenant_id,
+        company_id=company_id,
+        client_id=client.id,
+        source_system=data.source_system,
+        source_reference=data.source_reference.strip() if data.source_reference else None,
+        invoice_number=invoice_number,
+        invoice_date=data.invoice_date,
+        due_date=data.due_date,
+        currency=data.currency.upper(),
+        client_name=client.legal_name,
+        invoice_amount=amount,
+        amount_received=Decimal("0.00"),
+        outstanding_amount=amount,
+        status="OPEN",
+        notes=data.notes
+    )
+
+    db.add(invoice)
+    db.commit()
+    db.refresh(invoice)
+
+    return {
+        "message": "Invoice registered in Accounts Receivable",
+        "invoice_id": invoice.id,
+        "invoice_number": invoice.invoice_number,
+        "outstanding_amount": str(invoice.outstanding_amount)
+    }
+
+
+@router.get("/invoices")
+def list_ar_invoices(
+    tenant_id: int,
+    company_id: int,
+    status: str = "",
+    search: str = "",
+    db: Session = Depends(get_db)
+):
+    query = _invoice_query(db, tenant_id, company_id)
+    if search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            (ARInvoice.invoice_number.ilike(term)) |
+            (ARInvoice.client_name.ilike(term))
+        )
+    invoices = query.order_by(ARInvoice.due_date.asc(), ARInvoice.id.desc()).all()
+    result = [_serialize_invoice(invoice) for invoice in invoices]
+
+    if status.strip():
+        wanted = status.strip().upper()
+        result = [item for item in result if item["status"] == wanted]
+
+    return result
+
+
+@router.get("/invoices/{invoice_id}")
+def get_ar_invoice(
+    invoice_id: int,
+    tenant_id: int,
+    company_id: int,
+    db: Session = Depends(get_db)
+):
+    invoice = _invoice_query(db, tenant_id, company_id).filter(
+        ARInvoice.id == invoice_id
+    ).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Receivable invoice not found")
+    return _serialize_invoice(invoice)
