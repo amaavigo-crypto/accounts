@@ -9,6 +9,7 @@ from app.modules.vendor_management.routes import router as vendors_router
 from app.modules.invoice_processing.routes import router as invoices_router
 from app.modules.client_management.routes import router as clients_router
 from app.modules.proforma_invoices.routes import router as proforma_router
+from app.modules.accounts_receivable.routes import router as receivables_router
 
 app = FastAPI(
     title="AI Bookkeeping & Accounts Automation",
@@ -29,6 +30,7 @@ app.include_router(vendors_router)
 app.include_router(invoices_router)
 app.include_router(clients_router)
 app.include_router(proforma_router)
+app.include_router(receivables_router)
 
 
 @app.get("/")
