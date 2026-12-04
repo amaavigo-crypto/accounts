@@ -34,6 +34,7 @@ import {
   getProformas,
   createProforma,
   updateProformaStatus,
+  getProformaPdfUrl,
 } from "./services/api";
 import "./App.css";
 
@@ -1914,6 +1915,7 @@ function App() {
                     <button type="button" onClick={async()=>{const actor=window.prompt("Approver name:","Finance Approver");if(!actor)return;const reason=window.prompt("Reason for rejection (required):");if(!reason||!reason.trim())return;try{await updateProformaStatus(p.id,"REJECTED",actor,reason);setSuccess("Proforma rejected.");await loadData();}catch(err){setError(err.message||"Could not reject proforma.");}}}>Reject</button>
                   </div>}
                   {p.status==="APPROVED" && <button type="button" onClick={async()=>{const actor=window.prompt("Issued by:","Accounts Team");if(!actor)return;try{await updateProformaStatus(p.id,"ISSUED",actor);setSuccess("Proforma marked as issued.");await loadData();}catch(err){setError(err.message||"Could not issue proforma.");}}}>Mark as Issued</button>}
+                  {(p.status==="APPROVED" || p.status==="ISSUED") && <button type="button" onClick={()=>window.open(getProformaPdfUrl(p.id), "_blank", "noopener,noreferrer")}>Preview / Download PDF</button>}
                   {p.status==="REJECTED" && <button type="button" onClick={async()=>{const actor=window.prompt("Your name (resubmitter):","Accountant");if(!actor)return;try{await updateProformaStatus(p.id,"PENDING_APPROVAL",actor);setSuccess("Proforma resubmitted for approval.");await loadData();}catch(err){setError(err.message||"Could not resubmit proforma.");}}}>Resubmit</button>}
                   {p.status==="REJECTED" && <small>Reason: {p.rejection_reason || "Not provided"}</small>}
                   {p.status==="APPROVED" && p.approved_by && <small>Approved by {p.approved_by}</small>}
@@ -1922,7 +1924,7 @@ function App() {
                 {proformas.length===0 && <tr><td colSpan="7">No proforma invoices created yet.</td></tr>}
               </tbody>
             </table>
-            <p className="muted">Proforma invoices are estimates, not final tax invoices. Approval and issue actions are recorded for audit. User identity prompts are temporary until login and role permissions are connected.</p>
+            <p className="muted">Proforma invoices are estimates, not final tax invoices. Approved proformas can be previewed or downloaded as PDF. PDFs are unavailable before approval.</p>
           </section>
         )}
 
