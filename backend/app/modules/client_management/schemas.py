@@ -1,4 +1,5 @@
 from typing import Optional
+from decimal import Decimal
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -35,7 +36,7 @@ class ClientCreate(BaseModel):
     remittance_route: Optional[str] = None
     export_classification: Optional[str] = None
     payment_terms_days: int = 30
-    credit_limit: Optional[float] = None
+    credit_limit: Optional[Decimal] = None
 
 
 class ClientUpdate(BaseModel):
