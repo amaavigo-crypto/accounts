@@ -282,3 +282,27 @@ export async function updateClientStage(id, stage) {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
+
+export async function updateClientDocumentStatus(clientId, documentId, verificationStatus) {
+  const response = await fetch(`${CLIENTS_API}/${clientId}/documents/${documentId}?tenant_id=1&company_id=1&verification_status=${verificationStatus}`, { method: "PATCH" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function approveClientCredit(clientId) {
+  const response = await fetch(`${CLIENTS_API}/${clientId}/approve-credit?tenant_id=1&company_id=1&approved_by=Accountant`, { method: "POST" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function approveClientFinance(clientId) {
+  const response = await fetch(`${CLIENTS_API}/${clientId}/approve-finance?tenant_id=1&company_id=1&approved_by=Finance`, { method: "POST" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function saveClientTallyMapping(clientId, data) {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1", mapped_by: "Accountant" });
+  const response = await fetch(`${CLIENTS_API}/${clientId}/tally-mapping?${query}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
+  });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
