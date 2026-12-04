@@ -1844,7 +1844,7 @@ function App() {
         {activePage === "clients" && (
           <section className="table-card client-section">
             <div className="section-header">
-              <div><h2>Client Management</h2><p>Client master, billing details and onboarding status</p></div>
+              <div><h2>Clients</h2><p>Create and maintain your client records</p></div>
               <button type="button" onClick={() => { setEditingClientId(null); setClientForm({ client_code:"", legal_name:"", trade_name:"", country:"India", billing_email:"", billing_phone:"", accounts_email:"", gstin:"", pan:"", billing_address:"", service_address:"", currency:"INR", invoice_frequency:"Monthly", payment_terms_days:30 }); }}>New Client</button>
             </div>
             <form className="form-card" onSubmit={async (e) => {
@@ -1876,28 +1876,26 @@ function App() {
               </div>
               <div className="bill-actions"><button disabled={loading} type="submit">{loading ? "Saving..." : editingClientId ? "Update Client" : "Create Client"}</button><button type="button" onClick={()=>setEditingClientId(null)}>Clear</button></div>
             </form>
-            <table><thead><tr><th>Code</th><th>Client</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Stage</th><th>Actions</th></tr></thead>
-              <tbody>{clients.map(client=><><tr key={client.id}>
-                <td>{client.client_code}</td><td>{client.legal_name}</td><td>{client.country}</td><td>{client.billing_profile?.billing_email || "-"}</td><td>{client.tax_profile?.gstin || "-"}</td><td>{client.onboarding_stage}</td>
-                <td><div className="client-actions">
-                  <button type="button" onClick={()=>setExpandedClientId(expandedClientId===client.id?null:client.id)}>{expandedClientId===client.id?"Close":"View"}</button>
-                  <button type="button" onClick={()=>{setEditingClientId(client.id);setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});window.scrollTo({top:0,behavior:"smooth"});}}>Edit</button>
-                </div></td></tr>)}
-                {expandedClientId===client.id && <tr><td colSpan="7"><div className="client-workflow-panel">
-                  <div className="client-workflow-heading"><strong>Onboarding actions</strong><span>{client.onboarding_stage}</span></div>
-                  <div className="client-workflow-actions">
-                    {client.onboarding_stage==="ONBOARDING" && <button type="button" onClick={async()=>{try{await updateClientStage(client.id,"KYC");setSuccess("KYC stage started.");await loadData();}catch(err){setError(err.message);}}}>Start KYC</button>}
-                    {client.onboarding_stage==="KYC" && <><label className="client-upload-button">Upload KYC / contract document<input type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{await uploadClientDocument(client.id,"KYC_OR_CONTRACT",f);setSuccess("Document uploaded.");await loadData();e.target.value="";}catch(err){setError(err.message);}}}/></label><button type="button" disabled={!client.documents?.length||!client.documents.every(doc=>doc.verification_status==="VERIFIED")} onClick={async()=>{try{await updateClientStage(client.id,"COMMERCIAL_VALIDATION");setSuccess("KYC completed.");await loadData();}catch(err){setError(err.message);}}}>Complete KYC</button></>}
-                    {client.onboarding_stage==="COMMERCIAL_VALIDATION" && <button type="button" onClick={async()=>{try{await updateClientStage(client.id,"CREDIT_TERMS");setSuccess("Commercial validation completed.");await loadData();}catch(err){setError(err.message);}}}>Complete commercial validation</button>}
-                    {client.onboarding_stage==="CREDIT_TERMS" && <button type="button" onClick={async()=>{try{await approveClientCredit(client.id);setSuccess("Credit terms approved.");await loadData();}catch(err){setError(err.message);}}}>Approve credit terms</button>}
-                    {client.onboarding_stage==="FINANCE_APPROVAL" && <button type="button" onClick={async()=>{try{await approveClientFinance(client.id);setSuccess("Finance approved.");await loadData();}catch(err){setError(err.message);}}}>Approve finance</button>}
-                    {client.onboarding_stage==="TALLY_MAPPING" && <button type="button" onClick={async()=>{const ledger=window.prompt("Tally party ledger name?");if(!ledger)return;const centre=window.prompt("Cost centre (optional)?")||"";try{await saveClientTallyMapping(client.id,{tally_party_ledger:ledger,cost_centre:centre});setSuccess("Tally mapping saved.");await loadData();}catch(err){setError(err.message);}}}>Save Tally mapping</button>}
-                    {client.onboarding_stage==="ACTIVE" && <span className="client-active-note">Client onboarding is complete.</span>}
-                  </div>
-                  <div className="client-document-list"><strong>Documents</strong>{(client.documents||[]).length===0?<p>No documents uploaded.</p>:(client.documents||[]).map(doc=><div key={doc.id}>{doc.original_filename} — {doc.verification_status} {doc.verification_status!=="VERIFIED"&&<button type="button" onClick={async()=>{try{await updateClientDocumentStatus(client.id,doc.id,"VERIFIED");setSuccess("Document marked verified.");await loadData();}catch(err){setError(err.message);}}}>Mark verified</button>}</div>)}</div>
-                </div></td></tr>}</>)}
-                {clients.length===0 && <tr><td colSpan="7">No clients created yet.</td></tr>}
-              </tbody></table>
+            <table>
+              <thead><tr><th>Client Code</th><th>Client Name</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Action</th></tr></thead>
+              <tbody>
+                {clients.map((client) => (
+                  <tr key={client.id}>
+                    <td>{client.client_code}</td>
+                    <td>{client.legal_name}</td>
+                    <td>{client.country}</td>
+                    <td>{client.billing_profile?.billing_email || "-"}</td>
+                    <td>{client.tax_profile?.gstin || "-"}</td>
+                    <td><button type="button" onClick={() => {
+                      setEditingClientId(client.id);
+                      setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});
+                      window.scrollTo({top:0,behavior:"smooth"});
+                    }}>Edit</button></td>
+                  </tr>
+                ))}
+                {clients.length === 0 && <tr><td colSpan="6">No clients created yet.</td></tr>}
+              </tbody>
+            </table>
           </section>
         )}
       </main>
