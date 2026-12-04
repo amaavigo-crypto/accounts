@@ -45,7 +45,6 @@ class ClientUpdate(BaseModel):
     country: Optional[str] = None
     overseas_registration: Optional[str] = None
     notes: Optional[str] = None
-    status: Optional[str] = None
     billing_contact_name: Optional[str] = None
     billing_email: Optional[EmailStr] = None
     billing_phone: Optional[str] = None
