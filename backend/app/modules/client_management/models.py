@@ -23,6 +23,8 @@ class Client(Base):
     overseas_registration = Column(String(100))
     status = Column(String(30), nullable=False, default="DRAFT", index=True)
     onboarding_stage = Column(String(40), nullable=False, default="ONBOARDING")
+    finance_approved_by = Column(String(150))
+    finance_approved_at = Column(DateTime)
     notes = Column(Text)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
