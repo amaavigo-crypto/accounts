@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -9,6 +8,7 @@ from app.modules.accounts_payable.routes import router as payables_router
 from app.modules.vendor_management.routes import router as vendors_router
 from app.modules.invoice_processing.routes import router as invoices_router
 from app.modules.client_management.routes import router as clients_router
+from app.modules.proforma_invoices.routes import router as proforma_router
 
 app = FastAPI(
     title="AI Bookkeeping & Accounts Automation",
@@ -28,6 +28,7 @@ app.include_router(payables_router)
 app.include_router(vendors_router)
 app.include_router(invoices_router)
 app.include_router(clients_router)
+app.include_router(proforma_router)
 
 
 @app.get("/")
