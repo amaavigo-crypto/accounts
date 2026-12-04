@@ -471,3 +471,34 @@ th {
     grid-template-columns: 1fr;
   }
 }
+
+/* Client list actions: wrap controls neatly and keep document upload compact */
+.client-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 280px;
+  max-width: 440px;
+}
+.client-actions select {
+  max-width: 170px;
+  min-width: 145px;
+}
+.client-upload-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #eef1f7;
+  color: #273247;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.client-upload-button input { display: none; }
+.client-document-row {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #667085;
+}
