@@ -1078,7 +1078,9 @@ function App() {
       {/* SIDEBAR */}
       <aside className="sidebar">
         <div className="brand-lockup">
-          <div className="brand-mark">A</div>
+          <div className="brand-mark brand-logo">
+            <img src="https://www.amaavigo.com/public/images/seomodules/meta_image/13/logoimg.jpg" alt="Amaavigo logo" />
+          </div>
           <div className="brand-copy">
             <h2>Amaavigo</h2>
             <p>FINANCE WORKSPACE</p>
