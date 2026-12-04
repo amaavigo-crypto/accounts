@@ -1907,11 +1907,22 @@ function App() {
             <table>
               <thead><tr><th>Proforma Number</th><th>Client</th><th>Issue Date</th><th>Valid Until</th><th>Total</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
-                {proformas.map(p => <tr key={p.id}><td>{p.invoice_number}</td><td>{p.client_name}</td><td>{p.issue_date}</td><td>{p.valid_until || "-"}</td><td>{p.currency} {Number(p.total_amount).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td>{p.status}</td><td>{p.status==="DRAFT" && <button type="button" onClick={async()=>{try{await updateProformaStatus(p.id,"PENDING_APPROVAL");setSuccess("Proforma sent for approval.");await loadData();}catch(err){setError(err.message||"Could not update status.");}}}>Send for Approval</button>}</td></tr>)}
+                {proformas.map(p => <tr key={p.id}><td>{p.invoice_number}</td><td>{p.client_name}</td><td>{p.issue_date}</td><td>{p.valid_until || "-"}</td><td>{p.currency} {Number(p.total_amount).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td>{p.status}</td><td>
+                  {p.status==="DRAFT" && <button type="button" onClick={async()=>{const actor=window.prompt("Your name (submitter):","Accountant");if(!actor)return;try{await updateProformaStatus(p.id,"PENDING_APPROVAL",actor);setSuccess("Proforma submitted for approval.");await loadData();}catch(err){setError(err.message||"Could not submit proforma.");}}}>Send for Approval</button>}
+                  {p.status==="PENDING_APPROVAL" && <div className="bill-actions">
+                    <button type="button" onClick={async()=>{const actor=window.prompt("Approver name:","Finance Approver");if(!actor)return;try{await updateProformaStatus(p.id,"APPROVED",actor);setSuccess("Proforma approved.");await loadData();}catch(err){setError(err.message||"Could not approve proforma.");}}}>Approve</button>
+                    <button type="button" onClick={async()=>{const actor=window.prompt("Approver name:","Finance Approver");if(!actor)return;const reason=window.prompt("Reason for rejection (required):");if(!reason||!reason.trim())return;try{await updateProformaStatus(p.id,"REJECTED",actor,reason);setSuccess("Proforma rejected.");await loadData();}catch(err){setError(err.message||"Could not reject proforma.");}}}>Reject</button>
+                  </div>}
+                  {p.status==="APPROVED" && <button type="button" onClick={async()=>{const actor=window.prompt("Issued by:","Accounts Team");if(!actor)return;try{await updateProformaStatus(p.id,"ISSUED",actor);setSuccess("Proforma marked as issued.");await loadData();}catch(err){setError(err.message||"Could not issue proforma.");}}}>Mark as Issued</button>}
+                  {p.status==="REJECTED" && <button type="button" onClick={async()=>{const actor=window.prompt("Your name (resubmitter):","Accountant");if(!actor)return;try{await updateProformaStatus(p.id,"PENDING_APPROVAL",actor);setSuccess("Proforma resubmitted for approval.");await loadData();}catch(err){setError(err.message||"Could not resubmit proforma.");}}}>Resubmit</button>}
+                  {p.status==="REJECTED" && <small>Reason: {p.rejection_reason || "Not provided"}</small>}
+                  {p.status==="APPROVED" && p.approved_by && <small>Approved by {p.approved_by}</small>}
+                  {p.status==="ISSUED" && p.issued_by && <small>Issued by {p.issued_by}</small>}
+                </td></tr>)}
                 {proformas.length===0 && <tr><td colSpan="7">No proforma invoices created yet.</td></tr>}
               </tbody>
             </table>
-            <p className="muted">Proforma invoices are estimates, not final tax invoices. PDF generation will be added separately.</p>
+            <p className="muted">Proforma invoices are estimates, not final tax invoices. Approval and issue actions are recorded for audit. User identity prompts are temporary until login and role permissions are connected.</p>
           </section>
         )}
 
