@@ -8,6 +8,7 @@ from app import models_registry
 from app.modules.accounts_payable.routes import router as payables_router
 from app.modules.vendor_management.routes import router as vendors_router
 from app.modules.invoice_processing.routes import router as invoices_router
+from app.modules.client_management.routes import router as clients_router
 
 app = FastAPI(
     title="AI Bookkeeping & Accounts Automation",
@@ -26,6 +27,7 @@ app.add_middleware(
 app.include_router(payables_router)
 app.include_router(vendors_router)
 app.include_router(invoices_router)
+app.include_router(clients_router)
 
 
 @app.get("/")
