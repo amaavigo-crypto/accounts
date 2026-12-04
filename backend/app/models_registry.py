@@ -15,3 +15,6 @@ from app.modules.client_management import models as client_models
 
 # Proforma Invoice models
 from app.modules.proforma_invoices import models as proforma_models
+
+# Accounts Receivable models
+from app.modules.accounts_receivable import models as ar_models
