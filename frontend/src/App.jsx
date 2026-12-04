@@ -72,6 +72,7 @@ function App() {
   const [proformas, setProformas] = useState([]);
   const [showProformaForm, setShowProformaForm] = useState(false);
   const [proformaForm, setProformaForm] = useState({ client_id: "", issue_date: new Date().toISOString().slice(0, 10), valid_until: "", currency: "INR", reference: "", payment_terms: "", notes: "", lines: [{ description: "", quantity: "1", unit_price: "0", discount_amount: "0", tax_rate: "0" }] });
+  const [showClientForm, setShowClientForm] = useState(false);
   const [clientForm, setClientForm] = useState({ client_code: "", legal_name: "", trade_name: "", country: "India", billing_email: "", billing_phone: "", accounts_email: "", gstin: "", pan: "", billing_address: "", service_address: "", currency: "INR", invoice_frequency: "Monthly", payment_terms_days: 30 });
   const [editingClientId, setEditingClientId] = useState(null);
   const [expandedClientId, setExpandedClientId] = useState(null);
@@ -1866,7 +1867,7 @@ function App() {
               <button type="button" onClick={() => setShowProformaForm(!showProformaForm)}>{showProformaForm ? "Close" : "+ Create Proforma"}</button>
             </div>
             {showProformaForm && (
-              <form className="form-card" onSubmit={async (e) => {
+              {showClientForm && <form className="form-card" onSubmit={async (e) => {
                 e.preventDefault(); setLoading(true); setError(""); setSuccess("");
                 try {
                   const payload = { ...proformaForm, client_id: Number(proformaForm.client_id), valid_until: proformaForm.valid_until || null, lines: proformaForm.lines.map(line => ({...line, quantity: Number(line.quantity), unit_price: Number(line.unit_price), discount_amount: Number(line.discount_amount || 0), tax_rate: Number(line.tax_rate || 0)})) };
@@ -1932,7 +1933,7 @@ function App() {
           <section className="table-card client-section">
             <div className="section-header">
               <div><h2>Clients</h2><p>Create and maintain your client records</p></div>
-              <button type="button" onClick={() => { setEditingClientId(null); setClientForm({ client_code:"", legal_name:"", trade_name:"", country:"India", billing_email:"", billing_phone:"", accounts_email:"", gstin:"", pan:"", billing_address:"", service_address:"", currency:"INR", invoice_frequency:"Monthly", payment_terms_days:30 }); }}>New Client</button>
+              <button type="button" onClick={() => { setEditingClientId(null); setClientForm({ client_code:"", legal_name:"", trade_name:"", country:"India", billing_email:"", billing_phone:"", accounts_email:"", gstin:"", pan:"", billing_address:"", service_address:"", currency:"INR", invoice_frequency:"Monthly", payment_terms_days:30 }); setShowClientForm(!showClientForm); }}>{showClientForm ? "Close Form" : "+ Add Client"}</button>
             </div>
             <form className="form-card" onSubmit={async (e) => {
               e.preventDefault(); setLoading(true); setError(""); setSuccess("");
@@ -1940,7 +1941,7 @@ function App() {
                 const payload = { ...clientForm, billing_email: clientForm.billing_email || null, accounts_email: clientForm.accounts_email || null, credit_limit: null };
                 if (editingClientId) await updateClient(editingClientId, payload); else await createClient(payload);
                 setSuccess(editingClientId ? "Client updated." : "Client created.");
-                setEditingClientId(null); await loadData();
+                setEditingClientId(null); setShowClientForm(false); await loadData();
               } catch (err) { setError(err.message || "Could not save client."); } finally { setLoading(false); }
             }}>
               <div className="form-grid">
@@ -1961,8 +1962,9 @@ function App() {
                 <div><label>Billing Address</label><textarea rows="3" value={clientForm.billing_address} onChange={e=>setClientForm({...clientForm,billing_address:e.target.value})}/></div>
                 <div><label>Service Address</label><textarea rows="3" value={clientForm.service_address} onChange={e=>setClientForm({...clientForm,service_address:e.target.value})}/></div>
               </div>
-              <div className="bill-actions"><button disabled={loading} type="submit">{loading ? "Saving..." : editingClientId ? "Update Client" : "Create Client"}</button><button type="button" onClick={()=>setEditingClientId(null)}>Clear</button></div>
-            </form>
+              <div className="bill-actions"><button disabled={loading} type="submit">{loading ? "Saving..." : editingClientId ? "Update Client" : "Create Client"}</button><button type="button" onClick={()=>{setEditingClientId(null);setShowClientForm(false);}}>Cancel</button></div>
+            </form>}
+            <div className="section-header"><h2>Client List</h2><span>{clients.length} clients</span></div>
             <table>
               <thead><tr><th>Client Code</th><th>Client Name</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Action</th></tr></thead>
               <tbody>
@@ -1975,6 +1977,7 @@ function App() {
                     <td>{client.tax_profile?.gstin || "-"}</td>
                     <td><button type="button" onClick={() => {
                       setEditingClientId(client.id);
+                      setShowClientForm(true);
                       setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});
                       window.scrollTo({top:0,behavior:"smooth"});
                     }}>Edit</button></td>
