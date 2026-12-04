@@ -67,6 +67,7 @@ function App() {
   const [clients, setClients] = useState([]);
   const [clientForm, setClientForm] = useState({ client_code: "", legal_name: "", trade_name: "", country: "India", billing_email: "", billing_phone: "", accounts_email: "", gstin: "", pan: "", billing_address: "", service_address: "", currency: "INR", invoice_frequency: "Monthly", payment_terms_days: 30 });
   const [editingClientId, setEditingClientId] = useState(null);
+  const [expandedClientId, setExpandedClientId] = useState(null);
   const [clientDocument, setClientDocument] = useState(null);
   const [invoices, setInvoices] = useState([]);
   const [invoiceFile, setInvoiceFile] = useState(null);
@@ -1878,17 +1879,23 @@ function App() {
             <table><thead><tr><th>Code</th><th>Client</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Stage</th><th>Actions</th></tr></thead>
               <tbody>{clients.map(client=><tr key={client.id}>
                 <td>{client.client_code}</td><td>{client.legal_name}</td><td>{client.country}</td><td>{client.billing_profile?.billing_email || "-"}</td><td>{client.tax_profile?.gstin || "-"}</td><td>{client.onboarding_stage}</td>
-                <td>
-                  <div className="client-actions">
-                    <button type="button" onClick={()=>{setEditingClientId(client.id);setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});}}>Edit</button>
-                    <select aria-label="Onboarding stage" defaultValue="" onChange={async e=>{if(!e.target.value)return;try{await updateClientStage(client.id,e.target.value);setSuccess("Client stage updated.");await loadData();}catch(err){setError(err.message);}}}><option value="">Move stage...</option><option value="KYC">KYC</option><option value="COMMERCIAL_VALIDATION">Commercial validation</option><option value="CREDIT_TERMS">Credit terms</option><option value="FINANCE_APPROVAL">Finance approval</option><option value="TALLY_MAPPING">Tally mapping</option><option value="ACTIVE">Activate</option></select>
-                    <button type="button" onClick={async()=>{try{await approveClientCredit(client.id);setSuccess("Credit terms approved.");await loadData();}catch(err){setError(err.message);}}}>Approve Credit</button>
-                    <button type="button" onClick={async()=>{const ledger=window.prompt("Tally party ledger name?");if(ledger===null)return;const centre=window.prompt("Cost centre (optional)?")||"";try{await saveClientTallyMapping(client.id,{tally_party_ledger:ledger,cost_centre:centre});setSuccess("Tally mapping saved.");await loadData();}catch(err){setError(err.message);}}}>Tally Mapping</button>
-                    <button type="button" onClick={async()=>{try{await approveClientFinance(client.id);setSuccess("Finance approval recorded.");await loadData();}catch(err){setError(err.message);}}}>Finance Approve</button>
-                    <label className="client-upload-button">Upload document<input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{await uploadClientDocument(client.id,"KYC_OR_CONTRACT",f);setSuccess("Client document uploaded.");await loadData();e.target.value="";}catch(err){setError(err.message);}}}/></label>
+                <td><div className="client-actions">
+                  <button type="button" onClick={()=>setExpandedClientId(expandedClientId===client.id?null:client.id)}>{expandedClientId===client.id?"Close":"View"}</button>
+                  <button type="button" onClick={()=>{setEditingClientId(client.id);setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});window.scrollTo({top:0,behavior:"smooth"});}}>Edit</button>
+                </div></td></tr>)}
+                {expandedClientId===client.id && <tr><td colSpan="7"><div className="client-workflow-panel">
+                  <div className="client-workflow-heading"><strong>Onboarding actions</strong><span>{client.onboarding_stage}</span></div>
+                  <div className="client-workflow-actions">
+                    {client.onboarding_stage==="ONBOARDING" && <button type="button" onClick={async()=>{try{await updateClientStage(client.id,"KYC");setSuccess("KYC stage started.");await loadData();}catch(err){setError(err.message);}}}>Start KYC</button>}
+                    {client.onboarding_stage==="KYC" && <><label className="client-upload-button">Upload KYC / contract document<input type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{await uploadClientDocument(client.id,"KYC_OR_CONTRACT",f);setSuccess("Document uploaded.");await loadData();e.target.value="";}catch(err){setError(err.message);}}}/></label><button type="button" disabled={!client.documents?.length||!client.documents.every(doc=>doc.verification_status==="VERIFIED")} onClick={async()=>{try{await updateClientStage(client.id,"COMMERCIAL_VALIDATION");setSuccess("KYC completed.");await loadData();}catch(err){setError(err.message);}}}>Complete KYC</button></>}
+                    {client.onboarding_stage==="COMMERCIAL_VALIDATION" && <button type="button" onClick={async()=>{try{await updateClientStage(client.id,"CREDIT_TERMS");setSuccess("Commercial validation completed.");await loadData();}catch(err){setError(err.message);}}}>Complete commercial validation</button>}
+                    {client.onboarding_stage==="CREDIT_TERMS" && <button type="button" onClick={async()=>{try{await approveClientCredit(client.id);setSuccess("Credit terms approved.");await loadData();}catch(err){setError(err.message);}}}>Approve credit terms</button>}
+                    {client.onboarding_stage==="FINANCE_APPROVAL" && <button type="button" onClick={async()=>{try{await approveClientFinance(client.id);setSuccess("Finance approved.");await loadData();}catch(err){setError(err.message);}}}>Approve finance</button>}
+                    {client.onboarding_stage==="TALLY_MAPPING" && <button type="button" onClick={async()=>{const ledger=window.prompt("Tally party ledger name?");if(!ledger)return;const centre=window.prompt("Cost centre (optional)?")||"";try{await saveClientTallyMapping(client.id,{tally_party_ledger:ledger,cost_centre:centre});setSuccess("Tally mapping saved.");await loadData();}catch(err){setError(err.message);}}}>Save Tally mapping</button>}
+                    {client.onboarding_stage==="ACTIVE" && <span className="client-active-note">Client onboarding is complete.</span>}
                   </div>
-                  {(client.documents || []).map(doc=><div key={doc.id} className="client-document-row">{doc.original_filename} — {doc.verification_status} {doc.verification_status!=="VERIFIED" && <button type="button" onClick={async()=>{try{await updateClientDocumentStatus(client.id,doc.id,"VERIFIED");setSuccess("KYC document marked verified.");await loadData();}catch(err){setError(err.message);}}}>Mark Verified</button>}</div>)}
-                </td></tr>)}
+                  <div className="client-document-list"><strong>Documents</strong>{(client.documents||[]).length===0?<p>No documents uploaded.</p>:(client.documents||[]).map(doc=><div key={doc.id}>{doc.original_filename} — {doc.verification_status} {doc.verification_status!=="VERIFIED"&&<button type="button" onClick={async()=>{try{await updateClientDocumentStatus(client.id,doc.id,"VERIFIED");setSuccess("Document marked verified.");await loadData();}catch(err){setError(err.message);}}}>Mark verified</button>}</div>)}</div>
+                </div></td></tr>}}
                 {clients.length===0 && <tr><td colSpan="7">No clients created yet.</td></tr>}
               </tbody></table>
           </section>
