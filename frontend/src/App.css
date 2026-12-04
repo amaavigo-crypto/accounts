@@ -470,3 +470,21 @@ tbody tr:hover { background:#f8faff; }
 @media (max-width:520px) {
   .header-user { display:none; }
 }
+
+
+.brand-mark.brand-logo {
+  width: 46px;
+  height: 46px;
+  padding: 3px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 5px 16px rgba(0,0,0,.18);
+}
+.brand-mark.brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 7px;
+}
