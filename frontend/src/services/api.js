@@ -323,3 +323,7 @@ export async function updateProformaStatus(id, status, action_by, reason = null)
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
+
+export function getProformaPdfUrl(id) {
+  return PROFORMAS_API + "/" + id + "/pdf" + params;
+}
