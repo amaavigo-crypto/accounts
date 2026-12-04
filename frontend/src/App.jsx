@@ -1132,6 +1132,7 @@ function App() {
                 ? "Manage your clients and onboarding information"
                 : "Create and manage client proforma invoices"}
             </p>
+            </div>
           </div>
 
           {activePage === "payables" && (
