@@ -1077,13 +1077,17 @@ function App() {
             <h1>
               {activePage === "payables"
                 ? "Accounts Payable"
-                : "Vendor Management"}
+                : activePage === "vendors"
+                ? "Vendor Management"
+                : "Client Management"}
             </h1>
 
             <p>
               {activePage === "payables"
                 ? "Manage vendor bills and payments"
-                : "Manage your vendors and vendor information"}
+                : activePage === "vendors"
+                ? "Manage your vendors and vendor information"
+                : "Manage your clients and onboarding information"}
             </p>
           </div>
 
@@ -1863,8 +1867,10 @@ function App() {
                 <div><label>Invoice Frequency</label><select value={clientForm.invoice_frequency} onChange={e=>setClientForm({...clientForm,invoice_frequency:e.target.value})}><option>Monthly</option><option>Weekly</option><option>Quarterly</option><option>Annually</option><option>Milestone</option></select></div>
                 <div><label>Payment Terms (days)</label><input type="number" min="0" value={clientForm.payment_terms_days} onChange={e=>setClientForm({...clientForm,payment_terms_days:Number(e.target.value)})}/></div>
               </div>
-              <label>Billing Address</label><textarea value={clientForm.billing_address} onChange={e=>setClientForm({...clientForm,billing_address:e.target.value})}/>
-              <label>Service Address</label><textarea value={clientForm.service_address} onChange={e=>setClientForm({...clientForm,service_address:e.target.value})}/>
+              <div className="client-address-grid">
+                <div><label>Billing Address</label><textarea rows="3" value={clientForm.billing_address} onChange={e=>setClientForm({...clientForm,billing_address:e.target.value})}/></div>
+                <div><label>Service Address</label><textarea rows="3" value={clientForm.service_address} onChange={e=>setClientForm({...clientForm,service_address:e.target.value})}/></div>
+              </div>
               <div className="bill-actions"><button disabled={loading} type="submit">{loading ? "Saving..." : editingClientId ? "Update Client" : "Create Client"}</button><button type="button" onClick={()=>setEditingClientId(null)}>Clear</button></div>
             </form>
             <table><thead><tr><th>Code</th><th>Client</th><th>Country</th><th>Billing Email</th><th>GSTIN</th><th>Stage</th><th>Actions</th></tr></thead>
