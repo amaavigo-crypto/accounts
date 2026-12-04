@@ -1,0 +1,1823 @@
+
+import { useEffect, useState } from "react";
+import {
+  getDashboard,
+  getBills,
+  getVendors,
+  getBillDetails,
+  createBill,
+  updateBill,
+  cancelBill,
+  recordPayment,
+  createVendor,
+  updateVendor,
+  getInvoices,
+  uploadInvoice,
+  extractInvoiceText,
+  getInvoiceText,
+  extractInvoiceAI,
+  getInvoiceAIData,
+  matchInvoiceVendor,
+  getInvoiceVendorMatch,
+  getInvoiceReview,
+  saveInvoiceReview,
+  approveInvoice,
+} from "./services/api";
+import "./App.css";
+
+const initialBillForm = {
+  vendor_id: "",
+  bill_number: "",
+  bill_date: new Date().toISOString().slice(0, 10),
+  due_date: "",
+  description: "",
+  subtotal: "",
+  tax_amount: "0",
+};
+
+const initialPaymentForm = {
+  amount: "",
+  payment_date: new Date().toISOString().slice(0, 10),
+  payment_method: "BANK TRANSFER",
+  reference: "",
+};
+
+const initialVendorForm = {
+  name: "",
+  email: "",
+  phone: "",
+  gstin: "",
+};
+
+function App() {
+  const [activePage, setActivePage] = useState("payables");
+
+  const [dashboard, setDashboard] = useState({});
+  const [bills, setBills] = useState([]);
+  const [vendors, setVendors] = useState([]);
+  const [invoices, setInvoices] = useState([]);
+  const [invoiceFile, setInvoiceFile] = useState(null);
+  const [invoiceReview, setInvoiceReview] = useState(null);
+  const [reviewForm, setReviewForm] = useState({});
+  const [reviewVendorId, setReviewVendorId] = useState("");
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewInvoiceId, setReviewInvoiceId] = useState(null);
+
+  const [processingInvoiceId, setProcessingInvoiceId] = useState(null);
+  const [processingAIInvoiceId, setProcessingAIInvoiceId] = useState(null);
+  const [matchingInvoiceId, setMatchingInvoiceId] = useState(null);
+
+  const [selectedInvoiceText, setSelectedInvoiceText] = useState(null);
+  const [selectedAIInvoice, setSelectedAIInvoice] = useState(null);
+  const [selectedVendorMatch, setSelectedVendorMatch] = useState(null);
+
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+
+  const [showBillForm, setShowBillForm] = useState(false);
+  const [showVendorForm, setShowVendorForm] = useState(false);
+
+  const [editingBill, setEditingBill] = useState(null);
+  const [editingVendor, setEditingVendor] = useState(null);
+
+  const [selectedBill, setSelectedBill] = useState(null);
+  const [billDetails, setBillDetails] = useState(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+
+  const [billForm, setBillForm] = useState(initialBillForm);
+  const [paymentForm, setPaymentForm] = useState(initialPaymentForm);
+  const [vendorForm, setVendorForm] = useState(initialVendorForm);
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function loadData() {
+    try {
+      const [
+        dashboardData,
+        billsData,
+        vendorsData,
+        invoicesData,
+      ] = await Promise.all([
+        getDashboard(),
+        getBills(),
+        getVendors(),
+        getInvoices(),
+      ]);
+
+      setDashboard(dashboardData);
+      setBills(billsData);
+      setVendors(vendorsData);
+      setInvoices(invoicesData);
+      setError("");
+    } catch (err) {
+      setError("Could not load data. Check whether the backend is running.");
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  // Refresh invoice status while the automatic background pipeline is running.
+  useEffect(() => {
+    const isProcessing = invoices.some((invoice) =>
+      ["QUEUED", "PROCESSING"].includes(
+        String(invoice.automation_status || "").toUpperCase()
+      )
+    );
+    if (!isProcessing) return;
+
+    const timer = setInterval(async () => {
+      try {
+        const updatedInvoices = await getInvoices();
+        setInvoices(updatedInvoices);
+      } catch {
+        // Keep the current list; the next poll will retry.
+      }
+    }, 3000);
+
+    return () => clearInterval(timer);
+  }, [invoices]);
+
+  useEffect(() => {
+    if (!success) return;
+
+    const timer = setTimeout(() => {
+      setSuccess("");
+    }, 3000);
+
+    return () => clearTimeout(timer);
+  }, [success]);
+
+  function navigateTo(page) {
+    setActivePage(page);
+    setError("");
+    setSuccess("");
+
+    setShowBillForm(false);
+    setShowVendorForm(false);
+
+    setEditingBill(null);
+    setEditingVendor(null);
+
+    setSelectedBill(null);
+    setBillDetails(null);
+    setInvoiceFile(null);
+    setSelectedInvoiceText(null);
+    setSelectedAIInvoice(null);
+    setSelectedVendorMatch(null);
+  }
+
+  async function handleInvoiceFileChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setError("Please select a PDF invoice.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await uploadInvoice(file);
+      const updatedInvoices = await getInvoices();
+      setInvoices(updatedInvoices);
+      setSuccess("Invoice uploaded. Automatic processing has started.");
+    } catch (err) {
+      setError(err.message || "Could not upload invoice.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openInvoiceReview(invoice) {
+    setReviewInvoiceId(invoice.id);
+    setInvoiceReview(null);
+    setReviewForm({});
+    setReviewVendorId("");
+    setReviewLoading(true);
+    setError("");
+    setSuccess("");
+
+    getInvoiceReview(invoice.id)
+      .then((result) => {
+        const data =
+          result.reviewed_data ||
+          result.ai_extracted_data ||
+          {};
+        setInvoiceReview({ ...result, id: invoice.id });
+        setReviewForm({
+          ...data,
+          invoice_number: data.invoice_number ?? "",
+          invoice_date: data.invoice_date ?? "",
+          due_date: data.due_date ?? "",
+          currency: data.currency || "INR",
+          taxable_amount: data.taxable_amount ?? "",
+          total_tax: data.total_tax ?? "",
+          grand_total: data.grand_total ?? "",
+          description: data.description ?? "",
+        });
+        setReviewVendorId(
+          String(result.vendor_id || result.matched_vendor?.id || invoice.matched_vendor_id || "")
+        );
+      })
+      .catch((err) => {
+        setError(err.message || "Could not load invoice for review.");
+        setReviewInvoiceId(null);
+      })
+      .finally(() => setReviewLoading(false));
+  }
+
+  function updateReviewField(e) {
+    setReviewForm((current) => ({
+      ...current,
+      [e.target.name]: e.target.value,
+    }));
+  }
+
+  async function handleSaveInvoiceReview(e) {
+    e.preventDefault();
+    if (!reviewInvoiceId) return;
+
+    if (!reviewVendorId) {
+      setError("Select a vendor before saving the invoice review.");
+      return;
+    }
+
+    setReviewLoading(true);
+    setError("");
+    setSuccess("");
+    try {
+      const payload = {
+        reviewed_data: {
+          ...(invoiceReview?.ai_extracted_data || {}),
+          ...reviewForm,
+        },
+        vendor_id: Number(reviewVendorId),
+        reviewed_by: "Accountant",
+      };
+      const result = await saveInvoiceReview(reviewInvoiceId, payload);
+      setInvoiceReview((current) => ({
+        ...(current || {}),
+        ...result,
+        review_status: result.review_status || "READY_FOR_APPROVAL",
+        reviewed_data: payload.reviewed_data,
+      }));
+      setSuccess("Invoice review saved. You can now approve it.");
+      const updatedInvoices = await getInvoices();
+      setInvoices(updatedInvoices);
+    } catch (err) {
+      setError(err.message || "Could not save invoice review.");
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
+  async function handleApproveInvoice() {
+    if (!reviewInvoiceId) return;
+    const confirmed = window.confirm(
+      "Approve this invoice and create its Vendor Bill in Accounts Payable?"
+    );
+    if (!confirmed) return;
+
+    setReviewLoading(true);
+    setError("");
+    setSuccess("");
+    try {
+      await approveInvoice(reviewInvoiceId, { approved_by: "Accountant" });
+      setReviewInvoiceId(null);
+      setInvoiceReview(null);
+      setReviewForm({});
+      setSuccess("Invoice approved. Vendor Bill created in Accounts Payable.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not approve invoice.");
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
+  async function handleUploadInvoice(e) {
+    e.preventDefault();
+
+    if (!invoiceFile) {
+      setError("Please select a PDF invoice to upload.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await uploadInvoice(invoiceFile);
+      setInvoiceFile(null);
+      setSuccess("Invoice uploaded successfully.");
+
+      const updatedInvoices = await getInvoices();
+      setInvoices(updatedInvoices);
+    } catch (err) {
+      setError(err.message || "Could not upload invoice.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleExtractInvoice(invoiceId) {
+    setProcessingInvoiceId(invoiceId);
+    setError("");
+    setSuccess("");
+    setSelectedInvoiceText(null);
+
+    try {
+      const result = await extractInvoiceText(invoiceId);
+
+      const updatedInvoices = await getInvoices();
+      setInvoices(updatedInvoices);
+
+      if (result.extracted_text) {
+        setSelectedInvoiceText({
+          id: invoiceId,
+          filename: result.invoice.original_filename,
+          text: result.extracted_text,
+        });
+
+        setSuccess("PDF text extracted successfully.");
+      } else {
+        setError(
+          result.invoice?.extraction_error ||
+            "No embedded text found. OCR will be required."
+        );
+      }
+    } catch (err) {
+      setError(err.message || "Could not extract invoice text.");
+    } finally {
+      setProcessingInvoiceId(null);
+    }
+  }
+
+  async function handleViewExtractedText(invoice) {
+    setError("");
+    setSuccess("");
+
+    try {
+      const result = await getInvoiceText(invoice.id);
+
+      if (!result.extracted_text) {
+        setError(
+          result.extraction_error ||
+            "No extracted text available. Extract the PDF first."
+        );
+        return;
+      }
+
+      setSelectedInvoiceText({
+        id: invoice.id,
+        filename: result.original_filename,
+        text: result.extracted_text,
+      });
+    } catch (err) {
+      setError(err.message || "Could not load extracted text.");
+    }
+  }
+
+  async function handleAIExtract(invoiceId) {
+    setProcessingAIInvoiceId(invoiceId);
+    setError("");
+    setSuccess("");
+    setSelectedAIInvoice(null);
+
+    try {
+      const result = await extractInvoiceAI(invoiceId);
+
+      const updatedInvoices = await getInvoices();
+      setInvoices(updatedInvoices);
+
+      if (result.ai_extraction_status === "COMPLETED") {
+        const data = await getInvoiceAIData(invoiceId);
+
+        setSelectedAIInvoice({
+          id: invoiceId,
+          ...data,
+        });
+
+        setSuccess("AI invoice extraction completed successfully.");
+      } else {
+        setError(
+          result.ai_extraction_error ||
+            result.message ||
+            "AI extraction did not complete. Check the invoice status."
+        );
+      }
+    } catch (err) {
+      setError(err.message || "AI invoice extraction failed.");
+    } finally {
+      setProcessingAIInvoiceId(null);
+    }
+  }
+
+  async function handleViewAIData(invoice) {
+    setError("");
+    setSuccess("");
+
+    try {
+      const data = await getInvoiceAIData(invoice.id);
+
+      if (!data.ai_extracted_data) {
+        setError(
+          data.ai_extraction_error ||
+            "No AI-extracted data available."
+        );
+        return;
+      }
+
+      setSelectedAIInvoice({
+        id: invoice.id,
+        ...data,
+      });
+    } catch (err) {
+      setError(err.message || "Could not load AI-extracted data.");
+    }
+  }
+
+  // Run automatic vendor matching for an AI-extracted invoice.
+  async function handleMatchVendor(invoiceId) {
+    setMatchingInvoiceId(invoiceId);
+    setError("");
+    setSuccess("");
+    setSelectedVendorMatch(null);
+
+    try {
+      const result = await matchInvoiceVendor(invoiceId);
+
+      const [updatedInvoices, matchData] = await Promise.all([
+        getInvoices(),
+        getInvoiceVendorMatch(invoiceId),
+      ]);
+
+      setInvoices(updatedInvoices);
+
+      setSelectedVendorMatch({
+        id: invoiceId,
+        ...matchData,
+        possible_matches: result.possible_matches || [],
+      });
+
+      setSuccess(
+        result.vendor_match_message ||
+          result.message ||
+          "Vendor matching completed."
+      );
+    } catch (err) {
+      setError(err.message || "Vendor matching failed.");
+    } finally {
+      setMatchingInvoiceId(null);
+    }
+  }
+
+  // Load a previously saved vendor matching result.
+  async function handleViewVendorMatch(invoice) {
+    setError("");
+    setSuccess("");
+    setSelectedVendorMatch(null);
+
+    try {
+      const result = await getInvoiceVendorMatch(invoice.id);
+
+      setSelectedVendorMatch({
+        id: invoice.id,
+        ...result,
+      });
+    } catch (err) {
+      setError(err.message || "Could not load vendor matching result.");
+    }
+  }
+
+  function formatFileSize(bytes) {
+    if (!bytes) return "-";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function updateBillField(e) {
+    setBillForm({
+      ...billForm,
+      [e.target.name]: e.target.value,
+    });
+  }
+
+  function openCreateBillForm() {
+    setEditingBill(null);
+    setBillForm(initialBillForm);
+    setShowBillForm(true);
+    setShowVendorForm(false);
+    setSelectedBill(null);
+    setBillDetails(null);
+    setError("");
+    setSuccess("");
+  }
+
+  function closeBillForm() {
+    setShowBillForm(false);
+    setEditingBill(null);
+    setBillForm(initialBillForm);
+  }
+
+  async function handleCreateBill(e) {
+    e.preventDefault();
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await createBill({
+        ...billForm,
+        vendor_id: Number(billForm.vendor_id),
+        subtotal: Number(billForm.subtotal),
+        tax_amount: Number(billForm.tax_amount || 0),
+      });
+
+      closeBillForm();
+      setSuccess("Vendor bill created successfully.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not create vendor bill.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openEditBill(bill) {
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const details = await getBillDetails(bill.id);
+
+      if (details.status === "CANCELLED") {
+        setError("Cancelled bills cannot be edited.");
+        return;
+      }
+
+      setEditingBill(details);
+
+      setBillForm({
+        vendor_id: String(details.vendor_id),
+        bill_number: details.bill_number || "",
+        bill_date: details.bill_date,
+        due_date: details.due_date,
+        description: details.description || "",
+        subtotal: String(details.subtotal),
+        tax_amount: String(details.tax_amount || 0),
+      });
+
+      setShowBillForm(true);
+      setShowVendorForm(false);
+      setSelectedBill(null);
+      setBillDetails(null);
+    } catch (err) {
+      setError(err.message || "Could not load bill for editing.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUpdateBill(e) {
+    e.preventDefault();
+
+    if (!editingBill) return;
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await updateBill(editingBill.id, {
+        ...billForm,
+        vendor_id: Number(billForm.vendor_id),
+        subtotal: Number(billForm.subtotal),
+        tax_amount: Number(billForm.tax_amount || 0),
+      });
+
+      closeBillForm();
+      setSuccess("Vendor bill updated successfully.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not update vendor bill.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCancelBill(bill) {
+    if (bill.payment_status === "CANCELLED") return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to cancel bill ${bill.bill_number}?`
+    );
+
+    if (!confirmed) return;
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await cancelBill(bill.id);
+      setSuccess("Vendor bill cancelled successfully.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not cancel vendor bill.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateVendor(e) {
+    e.preventDefault();
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await createVendor({
+        ...vendorForm,
+        name: vendorForm.name.trim(),
+        email: vendorForm.email.trim() || null,
+        phone: vendorForm.phone.trim() || null,
+        gstin: vendorForm.gstin.trim() || null,
+      });
+
+      setVendorForm(initialVendorForm);
+      setShowVendorForm(false);
+      setSuccess("Vendor created successfully.");
+
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not create vendor.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openEditVendor(vendor) {
+    setEditingVendor(vendor);
+
+    setVendorForm({
+      name: vendor.name || "",
+      email: vendor.email || "",
+      phone: vendor.phone || "",
+      gstin: vendor.gstin || "",
+    });
+
+    setShowVendorForm(true);
+    setShowBillForm(false);
+    setEditingBill(null);
+    setSelectedBill(null);
+    setBillDetails(null);
+    setError("");
+    setSuccess("");
+  }
+
+  async function handleUpdateVendor(e) {
+    e.preventDefault();
+
+    if (!editingVendor) return;
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await updateVendor(editingVendor.id, {
+        ...vendorForm,
+        name: vendorForm.name.trim(),
+        email: vendorForm.email.trim() || null,
+        phone: vendorForm.phone.trim() || null,
+        gstin: vendorForm.gstin.trim() || null,
+      });
+
+      setEditingVendor(null);
+      setVendorForm(initialVendorForm);
+      setShowVendorForm(false);
+      setSuccess("Vendor updated successfully.");
+
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not update vendor.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handlePayment(e) {
+    e.preventDefault();
+
+    if (!selectedBill) return;
+
+    const amount = Number(paymentForm.amount);
+
+    if (
+      amount <= 0 ||
+      amount > Number(selectedBill.outstanding)
+    ) {
+      setError(
+        "Enter a valid payment amount within the outstanding balance."
+      );
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await recordPayment(selectedBill.id, {
+        ...paymentForm,
+        amount,
+      });
+
+      setSelectedBill(null);
+      setPaymentForm(initialPaymentForm);
+      setSuccess("Payment recorded successfully.");
+
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not record payment.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openPaymentForm(bill) {
+    setSelectedBill(bill);
+    setBillDetails(null);
+    setShowBillForm(false);
+    setEditingBill(null);
+    setPaymentForm(initialPaymentForm);
+    setError("");
+    setSuccess("");
+  }
+
+  async function handleViewDetails(bill) {
+    setBillDetails(null);
+    setSelectedBill(null);
+    setDetailsLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const data = await getBillDetails(bill.id);
+      setBillDetails(data);
+    } catch (err) {
+      setError(err.message || "Could not load bill details.");
+    } finally {
+      setDetailsLoading(false);
+    }
+  }
+
+  function closeBillDetails() {
+    setBillDetails(null);
+  }
+
+  const filteredBills = bills.filter((bill) => {
+    const search = searchTerm.toLowerCase();
+
+    const matchesSearch =
+      (bill.vendor || "").toLowerCase().includes(search) ||
+      (bill.bill_number || "").toLowerCase().includes(search);
+
+    const status = (bill.payment_status || "").toUpperCase();
+
+    const matchesStatus =
+      statusFilter === "ALL" || status === statusFilter;
+
+    return matchesSearch && matchesStatus;
+  });
+
+  const billTotal =
+    Number(billForm.subtotal || 0) +
+    Number(billForm.tax_amount || 0);
+
+  function formatCurrency(value) {
+    return `₹${Number(value || 0).toLocaleString("en-IN", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function getStatusClass(status) {
+    return (status || "")
+      .toLowerCase()
+      .replace(/\s+/g, "-");
+  }
+
+  function renderAIInvoicePreview() {
+    if (!selectedAIInvoice) return null;
+
+    const data = selectedAIInvoice.ai_extracted_data || {};
+
+    const fields = [
+      ["Vendor Name", data.vendor_name],
+      ["Vendor GSTIN", data.vendor_gstin],
+      ["Invoice Number", data.invoice_number],
+      ["Invoice Date", data.invoice_date],
+      ["Due Date", data.due_date],
+      ["PO Number", data.po_number],
+      ["Currency", data.currency],
+      ["Place of Supply", data.place_of_supply],
+      ["Subtotal", data.subtotal],
+      ["Discount", data.discount],
+      ["Taxable Amount", data.taxable_amount],
+      ["CGST", data.cgst_amount],
+      ["SGST", data.sgst_amount],
+      ["IGST", data.igst_amount],
+      ["Cess", data.cess_amount],
+      ["Round Off", data.round_off],
+      ["Total Tax", data.total_tax],
+      ["Grand Total", data.grand_total],
+      ["Amount in Words", data.amount_in_words],
+    ];
+
+    return (
+      <section className="table-card">
+        <div className="section-header">
+          <div>
+            <h2>AI Extracted Invoice Details</h2>
+            <p>Structured information extracted from the PDF</p>
+          </div>
+
+          <button onClick={() => setSelectedAIInvoice(null)}>
+            Close
+          </button>
+        </div>
+
+        <p>
+          AI Extraction Status:{" "}
+          <span className="status-badge completed">
+            {selectedAIInvoice.ai_extraction_status || "COMPLETED"}
+          </span>
+        </p>
+
+        <p>
+          Model: {selectedAIInvoice.ai_extraction_model || "-"}
+        </p>
+
+        <div className="bill-details-grid">
+          {fields.map(([label, value]) => (
+            <p key={label}>
+              {label}: <strong>{value ?? "-"}</strong>
+            </p>
+          ))}
+        </div>
+
+        <h3>Invoice Line Items</h3>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Description</th>
+              <th>HSN/SAC</th>
+              <th>Quantity</th>
+              <th>Unit</th>
+              <th>Rate</th>
+              <th>Taxable Amount</th>
+              <th>Total Amount</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {(data.line_items || []).map((item, index) => (
+              <tr key={index}>
+                <td>{item.description || "-"}</td>
+                <td>{item.hsn_sac || "-"}</td>
+                <td>{item.quantity ?? "-"}</td>
+                <td>{item.unit || "-"}</td>
+                <td>{item.rate ?? "-"}</td>
+                <td>{item.taxable_amount ?? "-"}</td>
+                <td>{item.total_amount ?? "-"}</td>
+              </tr>
+            ))}
+
+            {(!data.line_items || data.line_items.length === 0) && (
+              <tr>
+                <td colSpan="7">No line items extracted.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+
+        <h3>Complete AI Extraction Data</h3>
+
+        <pre
+          style={{
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            maxHeight: "400px",
+            overflowY: "auto",
+            padding: "16px",
+            background: "#f5f5f5",
+            borderRadius: "8px",
+            fontSize: "13px",
+          }}
+        >
+          {JSON.stringify(data, null, 2)}
+        </pre>
+      </section>
+    );
+  }
+
+  function renderVendorMatchPreview() {
+    if (!selectedVendorMatch) return null;
+
+    const matchedVendor = selectedVendorMatch.matched_vendor;
+    const possibleMatches = selectedVendorMatch.possible_matches || [];
+
+    return (
+      <section className="table-card">
+        <div className="section-header">
+          <div>
+            <h2>Vendor Matching Result</h2>
+            <p>Invoice ID: {selectedVendorMatch.id}</p>
+          </div>
+
+          <button onClick={() => setSelectedVendorMatch(null)}>
+            Close
+          </button>
+        </div>
+
+        <div className="bill-details-grid">
+          <p>
+            Matching Status:{" "}
+            <strong>
+              {selectedVendorMatch.vendor_match_status || "-"}
+            </strong>
+          </p>
+
+          <p>
+            Matching Method:{" "}
+            <strong>
+              {selectedVendorMatch.vendor_match_method || "-"}
+            </strong>
+          </p>
+
+          <p>
+            Message:{" "}
+            <strong>
+              {selectedVendorMatch.vendor_match_message || "-"}
+            </strong>
+          </p>
+        </div>
+
+        {matchedVendor ? (
+          <>
+            <h3>Matched Vendor</h3>
+            <div className="bill-details-grid">
+              <p>
+                Vendor ID: <strong>{matchedVendor.id}</strong>
+              </p>
+              <p>
+                Vendor Name: <strong>{matchedVendor.name || "-"}</strong>
+              </p>
+              <p>
+                GSTIN: <strong>{matchedVendor.gstin || "-"}</strong>
+              </p>
+            </div>
+          </>
+        ) : (
+          <p>No vendor was automatically matched.</p>
+        )}
+
+        {possibleMatches.length > 0 && (
+          <>
+            <h3>Possible Matches for Review</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Vendor ID</th>
+                  <th>Vendor Name</th>
+                  <th>GSTIN</th>
+                </tr>
+              </thead>
+              <tbody>
+                {possibleMatches.map((vendor) => (
+                  <tr key={vendor.id}>
+                    <td>{vendor.id}</td>
+                    <td>{vendor.name || "-"}</td>
+                    <td>{vendor.gstin || "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <div className="app-layout">
+      {/* SIDEBAR */}
+      <aside className="sidebar">
+        <h2>Amaavigo</h2>
+        <p>Accounts</p>
+
+        <div
+          className={`nav-item ${
+            activePage === "payables" ? "active" : ""
+          }`}
+          onClick={() => navigateTo("payables")}
+        >
+          Accounts Payable
+        </div>
+
+        <div
+          className={`nav-item ${
+            activePage === "vendors" ? "active" : ""
+          }`}
+          onClick={() => navigateTo("vendors")}
+        >
+          Vendor Management
+        </div>
+
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <main className="main-content">
+        <header className="page-header">
+          <div>
+            <h1>
+              {activePage === "payables"
+                ? "Accounts Payable"
+                : "Vendor Management"}
+            </h1>
+
+            <p>
+              {activePage === "payables"
+                ? "Manage vendor bills and payments"
+                : "Manage your vendors and vendor information"}
+            </p>
+          </div>
+
+          {activePage === "payables" && (
+            <div className="bill-actions">
+              <input
+                id="invoice-file-input"
+                type="file"
+                accept=".pdf,application/pdf"
+                onChange={handleInvoiceFileChange}
+                style={{ display: "none" }}
+              />
+              <button
+                type="button"
+                onClick={() => document.getElementById("invoice-file-input")?.click()}
+                disabled={loading}
+              >
+                {loading ? "Uploading..." : "+ Upload Invoice PDF"}
+              </button>
+              <button onClick={openCreateBillForm}>
+                + Create Vendor Bill
+              </button>
+            </div>
+          )}
+
+          {activePage === "vendors" && (
+            <button
+              onClick={() => {
+                setEditingVendor(null);
+                setVendorForm(initialVendorForm);
+                setShowVendorForm(!showVendorForm);
+                setError("");
+                setSuccess("");
+              }}
+            >
+              {showVendorForm ? "Close Form" : "+ Add Vendor"}
+            </button>
+          )}
+
+        </header>
+
+        {error && <p className="error-message">{error}</p>}
+        {success && <p className="success-message">{success}</p>}
+
+        {/* ACCOUNTS PAYABLE PAGE */}
+        {activePage === "payables" && (
+          <>
+            {showBillForm && (
+              <section className="form-card">
+                <h2>
+                  {editingBill ? "Edit Vendor Bill" : "Create Vendor Bill"}
+                </h2>
+
+                <form
+                  onSubmit={
+                    editingBill ? handleUpdateBill : handleCreateBill
+                  }
+                >
+                  <label>Vendor</label>
+
+                  <select
+                    name="vendor_id"
+                    value={billForm.vendor_id}
+                    onChange={updateBillField}
+                    required
+                  >
+                    <option value="">Select vendor</option>
+                    {vendors.map((vendor) => (
+                      <option key={vendor.id} value={vendor.id}>
+                        {vendor.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <label>Bill Number</label>
+                  <input
+                    name="bill_number"
+                    value={billForm.bill_number}
+                    onChange={updateBillField}
+                    required
+                  />
+
+                  <div className="form-grid">
+                    <div>
+                      <label>Bill Date</label>
+                      <input
+                        type="date"
+                        name="bill_date"
+                        value={billForm.bill_date}
+                        onChange={updateBillField}
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label>Due Date</label>
+                      <input
+                        type="date"
+                        name="due_date"
+                        value={billForm.due_date}
+                        onChange={updateBillField}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <label>Description</label>
+                  <input
+                    name="description"
+                    value={billForm.description}
+                    onChange={updateBillField}
+                    placeholder="Enter bill description"
+                  />
+
+                  <div className="form-grid">
+                    <div>
+                      <label>Subtotal (₹)</label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        name="subtotal"
+                        value={billForm.subtotal}
+                        onChange={updateBillField}
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label>Tax Amount (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        name="tax_amount"
+                        value={billForm.tax_amount}
+                        onChange={updateBillField}
+                      />
+                    </div>
+                  </div>
+
+                  <h3>Total: {formatCurrency(billTotal)}</h3>
+
+                  <button type="submit" disabled={loading}>
+                    {loading
+                      ? "Saving..."
+                      : editingBill
+                      ? "Update Vendor Bill"
+                      : "Save Vendor Bill"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={closeBillForm}
+                    disabled={loading}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              </section>
+            )}
+
+            {selectedBill && (
+              <section className="form-card">
+                <h2>Record Payment</h2>
+
+                <p>
+                  Vendor: <strong>{selectedBill.vendor}</strong>
+                </p>
+
+                <p>
+                  Bill: <strong>{selectedBill.bill_number}</strong>
+                </p>
+
+                <p>
+                  Outstanding:{" "}
+                  <strong>
+                    {formatCurrency(selectedBill.outstanding)}
+                  </strong>
+                </p>
+
+                <form onSubmit={handlePayment}>
+                  <label>Payment Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    max={selectedBill.outstanding}
+                    step="0.01"
+                    required
+                    value={paymentForm.amount}
+                    onChange={(e) =>
+                      setPaymentForm({
+                        ...paymentForm,
+                        amount: e.target.value,
+                      })
+                    }
+                  />
+
+                  <label>Payment Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={paymentForm.payment_date}
+                    onChange={(e) =>
+                      setPaymentForm({
+                        ...paymentForm,
+                        payment_date: e.target.value,
+                      })
+                    }
+                  />
+
+                  <label>Payment Method</label>
+                  <select
+                    value={paymentForm.payment_method}
+                    onChange={(e) =>
+                      setPaymentForm({
+                        ...paymentForm,
+                        payment_method: e.target.value,
+                      })
+                    }
+                  >
+                    <option value="BANK TRANSFER">Bank Transfer</option>
+                    <option value="UPI">UPI</option>
+                    <option value="CHEQUE">Cheque</option>
+                    <option value="CASH">Cash</option>
+                  </select>
+
+                  <label>Reference / UTR Number</label>
+                  <input
+                    value={paymentForm.reference}
+                    onChange={(e) =>
+                      setPaymentForm({
+                        ...paymentForm,
+                        reference: e.target.value,
+                      })
+                    }
+                    placeholder="Enter transaction reference"
+                  />
+
+                  <button type="submit" disabled={loading}>
+                    {loading ? "Saving..." : "Save Payment"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBill(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              </section>
+            )}
+
+            {detailsLoading && (
+              <section className="form-card">
+                <p>Loading bill details...</p>
+              </section>
+            )}
+
+            {billDetails && (
+              <section className="table-card">
+                <div className="section-header">
+                  <h2>Bill Details</h2>
+                  <button onClick={closeBillDetails}>
+                    Close Details
+                  </button>
+                </div>
+
+                <div className="bill-details-grid">
+                  <p>Vendor: <strong>{billDetails.vendor}</strong></p>
+                  <p>Bill Number: <strong>{billDetails.bill_number}</strong></p>
+                  <p>Bill Date: <strong>{billDetails.bill_date}</strong></p>
+                  <p>Due Date: <strong>{billDetails.due_date}</strong></p>
+                  <p>Description: <strong>{billDetails.description || "-"}</strong></p>
+                  <p>Subtotal: <strong>{formatCurrency(billDetails.subtotal)}</strong></p>
+                  <p>Tax Amount: <strong>{formatCurrency(billDetails.tax_amount)}</strong></p>
+                  <p>Total Amount: <strong>{formatCurrency(billDetails.total_amount)}</strong></p>
+                  <p>Paid Amount: <strong>{formatCurrency(billDetails.paid_amount)}</strong></p>
+                  <p>Outstanding: <strong>{formatCurrency(billDetails.outstanding)}</strong></p>
+                  <p>
+                    Bill Status:{" "}
+                    <strong>{billDetails.status || "APPROVED"}</strong>
+                  </p>
+                </div>
+
+                <h3>Payment History</h3>
+
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Payment Date</th>
+                      <th>Amount</th>
+                      <th>Payment Method</th>
+                      <th>Reference / UTR</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {(billDetails.payments || []).map((payment) => (
+                      <tr key={payment.id}>
+                        <td>{payment.payment_date}</td>
+                        <td>{formatCurrency(payment.amount)}</td>
+                        <td>{payment.payment_method || "-"}</td>
+                        <td>{payment.reference || "-"}</td>
+                      </tr>
+                    ))}
+
+                    {(!billDetails.payments ||
+                      billDetails.payments.length === 0) && (
+                      <tr>
+                        <td colSpan="4">No payments recorded yet.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {reviewInvoiceId && (
+              <section className="form-card">
+                <div className="section-header">
+                  <div>
+                    <h2>Review Vendor Invoice</h2>
+                    <p>Check and correct the extracted details before approval.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewInvoiceId(null);
+                      setInvoiceReview(null);
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {reviewLoading && !invoiceReview ? (
+                  <p>Loading invoice review...</p>
+                ) : (
+                  <form onSubmit={handleSaveInvoiceReview}>
+                    <label>Vendor</label>
+                    <select
+                      value={reviewVendorId}
+                      onChange={(e) => setReviewVendorId(e.target.value)}
+                      required
+                    >
+                      <option value="">Select vendor</option>
+                      {vendors.map((vendor) => (
+                        <option key={vendor.id} value={vendor.id}>
+                          {vendor.name}{vendor.gstin ? ` — ${vendor.gstin}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="muted">
+                      If the correct vendor is not listed, add it under Vendor Management, then return here.
+                    </p>
+
+                    <div className="form-grid">
+                      <div>
+                        <label>Invoice Number</label>
+                        <input name="invoice_number" value={reviewForm.invoice_number || ""} onChange={updateReviewField} required />
+                      </div>
+                      <div>
+                        <label>Currency</label>
+                        <input name="currency" value={reviewForm.currency || ""} onChange={updateReviewField} maxLength="3" required />
+                      </div>
+                      <div>
+                        <label>Invoice Date</label>
+                        <input type="date" name="invoice_date" value={reviewForm.invoice_date || ""} onChange={updateReviewField} required />
+                      </div>
+                      <div>
+                        <label>Due Date</label>
+                        <input type="date" name="due_date" value={reviewForm.due_date || ""} onChange={updateReviewField} required />
+                      </div>
+                      <div>
+                        <label>Taxable Amount</label>
+                        <input type="number" min="0.01" step="0.01" name="taxable_amount" value={reviewForm.taxable_amount ?? ""} onChange={updateReviewField} required />
+                      </div>
+                      <div>
+                        <label>Total Tax</label>
+                        <input type="number" min="0" step="0.01" name="total_tax" value={reviewForm.total_tax ?? ""} onChange={updateReviewField} required />
+                      </div>
+                      <div>
+                        <label>Grand Total</label>
+                        <input type="number" min="0.01" step="0.01" name="grand_total" value={reviewForm.grand_total ?? ""} onChange={updateReviewField} required />
+                      </div>
+                    </div>
+
+                    <label>Description (optional)</label>
+                    <input name="description" value={reviewForm.description || ""} onChange={updateReviewField} placeholder="Invoice description" />
+
+                    <div className="bill-actions">
+                      <button type="submit" disabled={reviewLoading}>
+                        {reviewLoading ? "Saving..." : "Save Review"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApproveInvoice}
+                        disabled={reviewLoading || invoiceReview?.review_status !== "READY_FOR_APPROVAL"}
+                      >
+                        {reviewLoading ? "Please wait..." : "Approve & Create Vendor Bill"}
+                      </button>
+                    </div>
+                    <p className="muted">
+                      Approval creates the official Vendor Bill. Uploading or extracting an invoice does not create a bill.
+                    </p>
+                  </form>
+                )}
+              </section>
+            )}
+
+            <section className="table-card">
+              <div className="section-header">
+                <div>
+                  <h2>Uploaded Vendor Invoices</h2>
+                  <p>Invoices are extracted and validated automatically after upload.</p>
+                </div>
+                <span>{invoices.length} documents</span>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>PDF</th>
+                    <th>Uploaded</th>
+                    <th>Automation Status</th>
+                    <th>Validation</th>
+                    <th>Vendor Match</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoices.map((invoice) => {
+                    const automationStatus = String(invoice.automation_status || invoice.processing_status || "QUEUED").toUpperCase();
+                    const isApproved = Boolean(invoice.approved_vendor_bill_id) || invoice.review_status === "APPROVED";
+                    const canReview = ["COMPLETED", "REVIEW_REQUIRED"].includes(automationStatus) &&
+                      invoice.ai_extraction_status === "COMPLETED" && !isApproved;
+                    return (
+                      <tr key={invoice.id}>
+                        <td>
+                          <a
+                            href={`http://127.0.0.1:8000/api/invoice-processing/${invoice.id}/file?tenant_id=1&company_id=1`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {invoice.original_filename || `Invoice #${invoice.id}`}
+                          </a>
+                        </td>
+                        <td>{invoice.uploaded_at ? new Date(invoice.uploaded_at).toLocaleDateString("en-IN") : "-"}</td>
+                        <td><span className={`status-badge ${getStatusClass(automationStatus)}`}>{automationStatus}</span></td>
+                        <td>{invoice.validation_status || "PENDING"}</td>
+                        <td>{invoice.vendor_match_status || "PENDING"}</td>
+                        <td className="bill-actions">
+                          {isApproved ? (
+                            <span className="status-badge completed">Approved</span>
+                          ) : canReview ? (
+                            <button type="button" onClick={() => openInvoiceReview(invoice)}>Review & Approve</button>
+                          ) : (
+                            <span className="muted">Processing...</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {invoices.length === 0 && (
+                    <tr><td colSpan="6">No invoices uploaded yet. Use “Upload Invoice PDF” to begin.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </section>
+
+            <section className="stats-grid">
+              <div className="stat-card">
+                <p>Total Outstanding</p>
+                <h2>{formatCurrency(dashboard.total_outstanding)}</h2>
+              </div>
+
+              <div className="stat-card">
+                <p>Overdue</p>
+                <h2>{formatCurrency(dashboard.overdue_amount)}</h2>
+              </div>
+
+              <div className="stat-card">
+                <p>Due Soon</p>
+                <h2>{formatCurrency(dashboard.due_soon)}</h2>
+              </div>
+
+              <div className="stat-card">
+                <p>Paid This Month</p>
+                <h2>{formatCurrency(dashboard.paid_this_month)}</h2>
+              </div>
+            </section>
+
+            <section className="table-card">
+              <div className="section-header">
+                <h2>Vendor Bills</h2>
+
+                <div className="bill-filters">
+                  <input
+                    type="text"
+                    placeholder="Search vendor or bill number..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                  />
+
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="UNPAID">Unpaid</option>
+                    <option value="PARTIALLY PAID">Partially Paid</option>
+                    <option value="PAID">Paid</option>
+                    <option value="OVERDUE">Overdue</option>
+                    <option value="CANCELLED">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+
+              <table>
+                <thead>
+                  <tr>
+                    <th>Vendor</th>
+                    <th>Bill Number</th>
+                    <th>Bill Date</th>
+                    <th>Due Date</th>
+                    <th>Due Indicator</th>
+                    <th>Amount</th>
+                    <th>Paid</th>
+                    <th>Outstanding</th>
+                    <th>Payment Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {filteredBills.map((bill) => {
+                    const isCancelled =
+                      bill.payment_status === "CANCELLED";
+                    const hasPayments = Number(bill.paid_amount) > 0;
+
+                    return (
+                      <tr key={bill.id}>
+                        <td>{bill.vendor}</td>
+                        <td>{bill.bill_number}</td>
+                        <td>{bill.bill_date}</td>
+                        <td>{bill.due_date}</td>
+
+                        <td>
+                          <span
+                            className={`status-badge ${getStatusClass(
+                              bill.due_status
+                            )}`}
+                          >
+                            {bill.due_status || "-"}
+                          </span>
+                        </td>
+
+                        <td>{formatCurrency(bill.total_amount)}</td>
+                        <td>{formatCurrency(bill.paid_amount)}</td>
+                        <td>{formatCurrency(bill.outstanding)}</td>
+
+                        <td>
+                          <span
+                            className={`status-badge ${getStatusClass(
+                              bill.payment_status
+                            )}`}
+                          >
+                            {bill.payment_status}
+                          </span>
+                        </td>
+
+                        <td className="bill-actions">
+                          <button onClick={() => handleViewDetails(bill)}>
+                            View
+                          </button>
+
+                          {!isCancelled && (
+                            <>
+                              <button onClick={() => openEditBill(bill)}>
+                                Edit
+                              </button>
+
+                              {Number(bill.outstanding) > 0 && (
+                                <button onClick={() => openPaymentForm(bill)}>
+                                  Pay
+                                </button>
+                              )}
+
+                              {!hasPayments && (
+                                <button
+                                  onClick={() => handleCancelBill(bill)}
+                                  disabled={loading}
+                                >
+                                  Cancel Bill
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {filteredBills.length === 0 && (
+                    <tr>
+                      <td colSpan="10">No vendor bills found.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </section>
+          </>
+        )}
+
+        {/* VENDOR MANAGEMENT PAGE */}
+        {activePage === "vendors" && (
+          <section className="table-card vendor-section">
+            {showVendorForm && (
+              <div className="form-card">
+                <h2>
+                  {editingVendor ? "Edit Vendor" : "Add New Vendor"}
+                </h2>
+
+                <form
+                  onSubmit={
+                    editingVendor
+                      ? handleUpdateVendor
+                      : handleCreateVendor
+                  }
+                >
+                  <label>Vendor Name</label>
+                  <input
+                    required
+                    value={vendorForm.name}
+                    onChange={(e) =>
+                      setVendorForm({
+                        ...vendorForm,
+                        name: e.target.value,
+                      })
+                    }
+                    placeholder="Vendor name"
+                  />
+
+                  <div className="form-grid">
+                    <div>
+                      <label>Email</label>
+                      <input
+                        type="email"
+                        value={vendorForm.email}
+                        onChange={(e) =>
+                          setVendorForm({
+                            ...vendorForm,
+                            email: e.target.value,
+                          })
+                        }
+                        placeholder="vendor@example.com"
+                      />
+                    </div>
+
+                    <div>
+                      <label>Phone</label>
+                      <input
+                        value={vendorForm.phone}
+                        onChange={(e) =>
+                          setVendorForm({
+                            ...vendorForm,
+                            phone: e.target.value,
+                          })
+                        }
+                        placeholder="Phone number"
+                      />
+                    </div>
+                  </div>
+
+                  <label>GSTIN</label>
+                  <input
+                    value={vendorForm.gstin}
+                    onChange={(e) =>
+                      setVendorForm({
+                        ...vendorForm,
+                        gstin: e.target.value,
+                      })
+                    }
+                    placeholder="GSTIN"
+                  />
+
+                  <button type="submit" disabled={loading}>
+                    {loading
+                      ? "Saving..."
+                      : editingVendor
+                      ? "Update Vendor"
+                      : "Save Vendor"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowVendorForm(false);
+                      setEditingVendor(null);
+                      setVendorForm(initialVendorForm);
+                    }}
+                    disabled={loading}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              </div>
+            )}
+
+            <div className="section-header">
+              <h2>Vendor List</h2>
+              <span>{vendors.length} vendors</span>
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th>Vendor Name</th>
+                  <th>Email</th>
+                  <th>Phone</th>
+                  <th>GSTIN</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {vendors.map((vendor) => (
+                  <tr key={vendor.id}>
+                    <td>{vendor.name}</td>
+                    <td>{vendor.email || "-"}</td>
+                    <td>{vendor.phone || "-"}</td>
+                    <td>{vendor.gstin || "-"}</td>
+                    <td>
+                      <button onClick={() => openEditVendor(vendor)}>
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+
+                {vendors.length === 0 && (
+                  <tr>
+                    <td colSpan="5">No vendors found.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;

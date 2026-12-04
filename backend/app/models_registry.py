@@ -1,0 +1,12 @@
+
+# Shared models
+from app.shared import models as shared_models
+
+# Vendor Management models
+from app.modules.vendor_management import models as vendor_models
+
+# Accounts Payable models
+from app.modules.accounts_payable import models as ap_models
+
+# Invoice Processing models
+from app.modules.invoice_processing import models as invoice_models

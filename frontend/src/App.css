@@ -1,0 +1,438 @@
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f5f6fa;
+  color: #202938;
+}
+
+.app-layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: 230px;
+  min-width: 230px;
+  background: #202a3c;
+  color: white;
+  padding: 28px 18px;
+}
+
+.sidebar h2 {
+  margin-bottom: 45px;
+}
+
+.sidebar p {
+  color: #aab3c2;
+}
+
+.nav-item {
+  padding: 14px;
+  border-radius: 7px;
+}
+
+.nav-item.active {
+  background: #3c4d6c;
+}
+
+.main-content {
+  flex: 1;
+  min-width: 0;
+  padding: 32px;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+}
+
+.page-header h1 {
+  margin: 0 0 8px;
+}
+
+.page-header p {
+  color: #778194;
+}
+
+button {
+  background: #4d5fe5;
+  color: white;
+  border: none;
+  padding: 12px 18px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  margin-bottom: 28px;
+}
+
+.stat-card,
+.table-card,
+.form-card {
+  background: white;
+  padding: 22px;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+}
+
+.stat-card p {
+  color: #778194;
+  margin-top: 0;
+}
+
+.stat-card h2 {
+  font-size: 24px;
+}
+
+.table-card {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+th, td {
+  padding: 15px 12px;
+  border-bottom: 1px solid #edf0f4;
+  white-space: nowrap;
+}
+
+th {
+  color: #778194;
+}
+
+.form-card {
+  margin-bottom: 25px;
+}
+
+.form-card form {
+  display: grid;
+  gap: 12px;
+  max-width: 650px;
+}
+
+.form-card input,
+.form-card select {
+  width: 100%;
+  padding: 11px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.error-message {
+  color: #c62828;
+}
+
+@media (max-width: 900px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .sidebar {
+    width: 150px;
+    min-width: 150px;
+  }
+
+  .main-content {
+    padding: 16px;
+  }
+
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .page-header {
+    align-items: flex-start;
+    gap: 15px;
+    flex-direction: column;
+  }
+}
+
+
+.success-message {
+  color: #16834a;
+  background: #e8f7ee;
+  padding: 12px;
+  border-radius: 6px;
+  margin-bottom: 16px;
+}
+
+.vendor-section {
+  margin-bottom: 25px;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.section-header h2 {
+  margin: 0;
+}
+
+.vendor-section .form-card {
+  background: #f8f9fc;
+  box-shadow: none;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+.vendor-section .form-card form {
+  max-width: 650px;
+}
+
+.vendor-section table {
+  margin-top: 15px;
+}
+
+
+
+/* Vendor bills search and filters */
+.table-card .section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+
+.bill-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.bill-filters input,
+.bill-filters select {
+  box-sizing: border-box;
+  height: 42px;
+  padding: 10px 12px;
+  border: 1px solid #dce1e9;
+  border-radius: 7px;
+  background: #fff;
+  color: #202938;
+  font-size: 14px;
+  outline: none;
+}
+
+.bill-filters input {
+  flex: 0 0 260px;
+  width: 260px;
+}
+
+.bill-filters select {
+  flex: 0 0 180px;
+  width: 180px;
+  cursor: pointer;
+}
+
+.bill-filters input:focus,
+.bill-filters select:focus {
+  border-color: #4d5fe5;
+  box-shadow: 0 0 0 2px rgba(77, 95, 229, 0.12);
+}
+
+/* Mobile responsiveness */
+@media (max-width: 700px) {
+  .bill-filters {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .bill-filters input,
+  .bill-filters select {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .table-card {
+    padding: 16px;
+  }
+}
+
+
+/* Payment status badges */
+.status-badge {
+  display: inline-block;
+  padding: 6px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-badge.paid {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.status-badge.unpaid {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.status-badge.partially-paid {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.status-badge.overdue {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+
+/* Paid action label */
+.paid-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 108px;
+  height: 38px;
+  padding: 0 14px;
+  background: #16a34a;
+  color: #ffffff;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+
+/* Bill management improvements */
+
+.bill-filters {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bill-filters input,
+.bill-filters select {
+  min-width: 160px;
+}
+
+.bill-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 180px;
+}
+
+.bill-actions button {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-badge.paid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-badge.unpaid {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.status-badge.partially-paid {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.status-badge.overdue {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.status-badge.due-today {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.status-badge.due-soon {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.status-badge.upcoming {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.status-badge.cancelled {
+  background: #e5e7eb;
+  color: #374151;
+}
+
+@media (max-width: 768px) {
+  .bill-filters {
+    width: 100%;
+  }
+
+  .bill-filters input,
+  .bill-filters select {
+    width: 100%;
+  }
+
+  .bill-actions {
+    min-width: 140px;
+  }
+}
+
+.nav-item {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.status-badge.uploaded {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.form-card input[type="file"] {
+  padding: 12px;
+  background: #f8f9fc;
+  border: 1px dashed #aab3c2;
+  border-radius: 7px;
+}

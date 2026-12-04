@@ -1,0 +1,250 @@
+
+const API = "http://127.0.0.1:8000/api/payables";
+const VENDORS_API = "http://127.0.0.1:8000/api/vendors";
+const params = "?tenant_id=1&company_id=1";
+
+export async function getDashboard() {
+  const response = await fetch(`${API}/dashboard${params}`);
+  if (!response.ok) throw new Error("Dashboard request failed");
+  return response.json();
+}
+
+export async function getBills() {
+  const response = await fetch(`${API}/bills${params}`);
+  if (!response.ok) throw new Error("Bills request failed");
+  return response.json();
+}
+
+export async function createBill(data) {
+  const response = await fetch(`${API}/bills${params}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function updateBill(billId, data) {
+  const response = await fetch(`${API}/bills/${billId}${params}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function cancelBill(billId) {
+  const response = await fetch(`${API}/bills/${billId}/cancel${params}`, {
+    method: "PATCH",
+  });
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function recordPayment(billId, data) {
+  const response = await fetch(
+    `${API}/bills/${billId}/payments${params}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }
+  );
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+// Vendor Management APIs
+
+export async function getVendors() {
+  const response = await fetch(`${VENDORS_API}/${params}`);
+  if (!response.ok) throw new Error("Failed to load vendors");
+  return response.json();
+}
+
+export async function createVendor(data) {
+  const response = await fetch(`${VENDORS_API}/${params}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function updateVendor(vendorId, data) {
+  const response = await fetch(`${VENDORS_API}/${vendorId}${params}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function getBillDetails(billId) {
+  const response = await fetch(`${API}/bills/${billId}${params}`);
+
+  if (!response.ok) {
+    throw new Error("Failed to load bill details");
+  }
+
+  return response.json();
+}
+
+const INVOICES_API = "http://127.0.0.1:8000/api/invoice-processing";
+
+// Invoice Processing APIs
+
+export async function getInvoices() {
+  const response = await fetch(`${INVOICES_API}/${params}`);
+
+  if (!response.ok) {
+    throw new Error("Failed to load invoices");
+  }
+
+  return response.json();
+}
+
+export async function uploadInvoice(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const response = await fetch(
+    `${INVOICES_API}/upload${params}`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message);
+  }
+
+  return response.json();
+}
+
+
+export async function extractInvoiceText(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/extract${params}`,
+    {
+      method: "POST",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  return response.json();
+}
+
+export async function getInvoiceText(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/text${params}`
+  );
+
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  return response.json();
+}
+
+export async function extractInvoiceAI(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/ai-extract${params}`,
+    { method: "POST" }
+  );
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function getInvoiceAIData(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/ai-data${params}`
+  );
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function matchInvoiceVendor(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/match-vendor${params}`,
+    { method: "POST" }
+  );
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function getInvoiceVendorMatch(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/vendor-match${params}`
+  );
+
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+
+// Accountant Invoice Review APIs
+
+export async function getInvoiceReview(invoiceId) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/review${params}`
+  );
+
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  return response.json();
+}
+
+export async function saveInvoiceReview(invoiceId, data) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/review${params}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  return response.json();
+}
+
+export async function approveInvoice(invoiceId, data = {}) {
+  const response = await fetch(
+    `${INVOICES_API}/${invoiceId}/approve${params}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  return response.json();
+}

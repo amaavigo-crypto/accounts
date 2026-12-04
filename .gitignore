@@ -1,0 +1,51 @@
+
+# ==============================
+# BACKEND - PYTHON
+# ==============================
+
+# Environment variables and secrets
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Python virtual environment
+backend/venv/
+backend/.venv/
+backend/env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Uploaded invoices and documents
+backend/uploads/
+
+# Logs
+*.log
+
+
+# ==============================
+# FRONTEND - REACT / VITE
+# ==============================
+
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+
+# Environment files
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+
+# ==============================
+# EDITORS & OPERATING SYSTEM
+# ==============================
+
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
