@@ -1,9 +1,17 @@
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 import re
+from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, joinedload
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_RIGHT, TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
 from app.database import get_db
 from app.shared.models import Company
@@ -177,6 +185,93 @@ def list_proformas(tenant_id: int, company_id: int, db: Session = Depends(get_db
 def get_proforma(invoice_id: int, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
     return serialize_invoice(get_scoped_invoice(db, invoice_id, tenant_id, company_id))
 
+
+
+@router.get("/{invoice_id}/pdf")
+def download_proforma_pdf(invoice_id: int, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+    invoice = get_scoped_invoice(db, invoice_id, tenant_id, company_id)
+    if invoice.status not in {"APPROVED", "ISSUED"}:
+        raise HTTPException(status_code=400, detail="PDF is available only after the proforma is approved")
+
+    company = db.query(Company).filter(
+        Company.id == company_id, Company.tenant_id == tenant_id
+    ).first()
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm,
+        topMargin=18*mm, bottomMargin=18*mm
+    )
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="RightSmall", parent=styles["Normal"], alignment=TA_RIGHT, fontSize=8))
+    styles.add(ParagraphStyle(name="CenterNotice", parent=styles["Normal"], alignment=TA_CENTER, fontSize=9, textColor=colors.HexColor("#9A3412")))
+    story = []
+    company_name = company.name if company else "Company"
+    story.append(Paragraph(company_name, styles["Title"]))
+    story.append(Paragraph("PROFORMA INVOICE", ParagraphStyle(name="PFTitle", parent=styles["Heading1"], alignment=TA_RIGHT)))
+    story.append(Paragraph("NOT A TAX INVOICE", styles["CenterNotice"]))
+    story.append(Spacer(1, 10))
+    details = [
+        [Paragraph(f"<b>Proforma No:</b> {invoice.invoice_number}", styles["Normal"]),
+         Paragraph(f"<b>Issue Date:</b> {invoice.issue_date}", styles["Normal"])],
+        [Paragraph(f"<b>Client:</b> {invoice.client_name}", styles["Normal"]),
+         Paragraph(f"<b>Valid Until:</b> {invoice.valid_until or '-'}", styles["Normal"])],
+        [Paragraph(f"<b>Billing Address:</b><br/>{(invoice.billing_address or '-').replace(chr(10), '<br/>')}", styles["Normal"]),
+         Paragraph(f"<b>Billing Email:</b><br/>{invoice.billing_email or '-'}", styles["Normal"])],
+        [Paragraph(f"<b>Client GSTIN:</b> {invoice.client_gstin or '-'}", styles["Normal"]),
+         Paragraph(f"<b>Reference:</b> {invoice.reference or '-'}", styles["Normal"])],
+    ]
+    info = Table(details, colWidths=[85*mm, 85*mm])
+    info.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("BOTTOMPADDING",(0,0),(-1,-1),7)]))
+    story.append(info)
+    story.append(Spacer(1, 12))
+    rows = [["Description", "Qty", "Unit Price", "Discount", "Est. Tax", "Line Total"]]
+    for line in invoice.lines:
+        rows.append([
+            Paragraph(line.description, styles["BodyText"]), str(line.quantity),
+            f"{invoice.currency} {line.unit_price:,.2f}", f"{invoice.currency} {line.discount_amount:,.2f}",
+            f"{line.tax_rate}% / {invoice.currency} {line.tax_amount:,.2f}",
+            f"{invoice.currency} {line.line_total:,.2f}"
+        ])
+    items = Table(rows, colWidths=[54*mm, 15*mm, 25*mm, 22*mm, 27*mm, 27*mm], repeatRows=1)
+    items.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#1F2937")),
+        ("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),
+        ("FONTSIZE",(0,0),(-1,-1),7),("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#D1D5DB")),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),("ALIGN",(1,1),(-1,-1),"RIGHT"),
+        ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#F9FAFB")]),
+        ("LEFTPADDING",(0,0),(-1,-1),5),("RIGHTPADDING",(0,0),(-1,-1),5),
+        ("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),
+    ]))
+    story.append(items)
+    story.append(Spacer(1, 12))
+    totals = [
+        ["Subtotal", f"{invoice.currency} {invoice.subtotal:,.2f}"],
+        ["Discount", f"{invoice.currency} {invoice.discount_total:,.2f}"],
+        ["Estimated Tax", f"{invoice.currency} {invoice.estimated_tax_total:,.2f}"],
+        ["Estimated Total", f"{invoice.currency} {invoice.total_amount:,.2f}"],
+    ]
+    total_table = Table(totals, colWidths=[125*mm, 45*mm], hAlign="RIGHT")
+    total_table.setStyle(TableStyle([
+        ("ALIGN",(1,0),(1,-1),"RIGHT"),("FONTNAME",(0,-1),(-1,-1),"Helvetica-Bold"),
+        ("LINEABOVE",(0,-1),(-1,-1),0.8,colors.HexColor("#1F2937")),
+        ("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5)
+    ]))
+    story.append(total_table)
+    if invoice.payment_terms:
+        story.append(Spacer(1, 10))
+        story.append(Paragraph(f"<b>Payment Terms:</b> {invoice.payment_terms}", styles["Normal"]))
+    if invoice.notes:
+        story.append(Spacer(1, 8))
+        story.append(Paragraph(f"<b>Notes:</b> {invoice.notes}", styles["Normal"]))
+    story.append(Spacer(1, 18))
+    story.append(Paragraph("This document is a proforma estimate only and is not a tax invoice. Taxes shown are estimates.", styles["CenterNotice"]))
+    doc.build(story)
+    buffer.seek(0)
+    filename = f"{invoice.invoice_number}.pdf"
+    return StreamingResponse(
+        buffer, media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'}
+    )
 
 @router.patch("/{invoice_id}/status")
 def update_proforma_status(invoice_id: int, data: ProformaStatusUpdate, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
