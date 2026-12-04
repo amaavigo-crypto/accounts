@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   getDashboard,
   getBills,
@@ -63,7 +64,18 @@ const initialVendorForm = {
 };
 
 function App() {
-  const [activePage, setActivePage] = useState("payables");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pagePaths = {
+    payables: "/payables",
+    vendors: "/vendor-management",
+    clients: "/client-management",
+    proformas: "/proforma-invoices",
+  };
+  const pathPages = Object.fromEntries(
+    Object.entries(pagePaths).map(([page, path]) => [path, page])
+  );
+  const activePage = pathPages[location.pathname] || "payables";
 
   const [dashboard, setDashboard] = useState({});
   const [bills, setBills] = useState([]);
@@ -148,6 +160,12 @@ function App() {
     loadData();
   }, []);
 
+  useEffect(() => {
+    if (!pathPages[location.pathname]) {
+      navigate("/payables", { replace: true });
+    }
+  }, [location.pathname, navigate]);
+
   // Refresh invoice status while the automatic background pipeline is running.
   useEffect(() => {
     const isProcessing = invoices.some((invoice) =>
@@ -180,7 +198,9 @@ function App() {
   }, [success]);
 
   function navigateTo(page) {
-    setActivePage(page);
+    const targetPath = pagePaths[page];
+    if (!targetPath) return;
+    navigate(targetPath);
     setError("");
     setSuccess("");
 
