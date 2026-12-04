@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
@@ -46,6 +46,15 @@ def serialize_invoice(invoice):
         "estimated_tax_total": str(invoice.estimated_tax_total),
         "total_amount": str(invoice.total_amount),
         "status": invoice.status,
+        "submitted_by": invoice.submitted_by,
+        "submitted_at": invoice.submitted_at.isoformat() if invoice.submitted_at else None,
+        "approved_by": invoice.approved_by,
+        "approved_at": invoice.approved_at.isoformat() if invoice.approved_at else None,
+        "rejected_by": invoice.rejected_by,
+        "rejected_at": invoice.rejected_at.isoformat() if invoice.rejected_at else None,
+        "rejection_reason": invoice.rejection_reason,
+        "issued_by": invoice.issued_by,
+        "issued_at": invoice.issued_at.isoformat() if invoice.issued_at else None,
         "created_at": invoice.created_at.isoformat() if invoice.created_at else None,
         "lines": [{
             "id": line.id,
@@ -173,14 +182,42 @@ def get_proforma(invoice_id: int, tenant_id: int, company_id: int, db: Session =
 def update_proforma_status(invoice_id: int, data: ProformaStatusUpdate, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
     invoice = get_scoped_invoice(db, invoice_id, tenant_id, company_id)
     requested = data.status.strip().upper()
+    actor = data.action_by.strip()
     allowed = {
         "DRAFT": {"PENDING_APPROVAL", "CANCELLED"},
-        "PENDING_APPROVAL": {"DRAFT", "APPROVED", "CANCELLED"},
+        "PENDING_APPROVAL": {"DRAFT", "APPROVED", "REJECTED", "CANCELLED"},
         "APPROVED": {"ISSUED", "CANCELLED"},
+        "REJECTED": {"PENDING_APPROVAL", "CANCELLED"},
         "ISSUED": {"CANCELLED"},
     }
     if requested not in allowed.get(invoice.status, set()):
         raise HTTPException(status_code=400, detail=f"Cannot change status from {invoice.status} to {requested}")
+
+    now = datetime.utcnow()
+    if requested == "PENDING_APPROVAL":
+        invoice.submitted_by = actor
+        invoice.submitted_at = now
+        invoice.rejected_by = None
+        invoice.rejected_at = None
+        invoice.rejection_reason = None
+    elif requested == "APPROVED":
+        invoice.approved_by = actor
+        invoice.approved_at = now
+        invoice.rejected_by = None
+        invoice.rejected_at = None
+        invoice.rejection_reason = None
+    elif requested == "REJECTED":
+        if not data.reason or not data.reason.strip():
+            raise HTTPException(status_code=400, detail="A rejection reason is required")
+        invoice.rejected_by = actor
+        invoice.rejected_at = now
+        invoice.rejection_reason = data.reason.strip()
+    elif requested == "ISSUED":
+        if invoice.status != "APPROVED":
+            raise HTTPException(status_code=400, detail="Only approved proforma invoices can be issued")
+        invoice.issued_by = actor
+        invoice.issued_at = now
+
     invoice.status = requested
     db.commit()
     db.refresh(invoice)
