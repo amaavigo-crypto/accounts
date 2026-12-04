@@ -1077,40 +1077,42 @@ function App() {
     <div className="app-layout">
       {/* SIDEBAR */}
       <aside className="sidebar">
-        <h2>Amaavigo</h2>
-        <p>Accounts</p>
-
-        <div
-          className={`nav-item ${
-            activePage === "payables" ? "active" : ""
-          }`}
-          onClick={() => navigateTo("payables")}
-        >
-          Accounts Payable
+        <div className="brand-lockup">
+          <div className="brand-mark">A</div>
+          <div className="brand-copy">
+            <h2>Amaavigo</h2>
+            <p>FINANCE WORKSPACE</p>
+          </div>
         </div>
 
-        <div
-          className={`nav-item ${
-            activePage === "vendors" ? "active" : ""
-          }`}
-          onClick={() => navigateTo("vendors")}
-        >
-          Vendor Management
-        </div>
+        <div className="sidebar-section-label">WORKSPACE</div>
+        <nav className="sidebar-nav">
+          <div className={`nav-item ${activePage === "payables" ? "active" : ""}`} onClick={() => navigateTo("payables")}>
+            <span className="nav-icon">▤</span><span>Accounts Payable</span>
+          </div>
+          <div className={`nav-item ${activePage === "vendors" ? "active" : ""}`} onClick={() => navigateTo("vendors")}>
+            <span className="nav-icon">♧</span><span>Vendor Management</span>
+          </div>
+          <div className={`nav-item ${activePage === "clients" ? "active" : ""}`} onClick={() => navigateTo("clients")}>
+            <span className="nav-icon">◎</span><span>Client Management</span>
+          </div>
+          <div className={`nav-item ${activePage === "proformas" ? "active" : ""}`} onClick={() => navigateTo("proformas")}>
+            <span className="nav-icon">▧</span><span>Proforma Invoices</span>
+          </div>
+        </nav>
 
-        <div className={`nav-item ${activePage === "clients" ? "active" : ""}`} onClick={() => navigateTo("clients")}>
-          Client Management
+        <div className="sidebar-footer">
+          <span className="sidebar-footer-dot"></span>
+          <div><strong>Workspace active</strong><small>Finance operations</small></div>
         </div>
-        <div className={`nav-item ${activePage === "proformas" ? "active" : ""}`} onClick={() => navigateTo("proformas")}>
-          Proforma Invoices
-        </div>
-
       </aside>
 
       {/* MAIN CONTENT */}
       <main className="main-content">
         <header className="page-header">
           <div>
+            <div className="page-title-copy">
+            <div className="page-eyebrow">FINANCE OPERATIONS / WORKSPACE</div>
             <h1>
               {activePage === "payables"
                 ? "Accounts Payable"
@@ -1168,6 +1170,10 @@ function App() {
             </button>
           )}
 
+          <div className="header-user">
+            <div className="header-user-avatar">A</div>
+            <div><strong>Accounts team</strong><span>Finance workspace</span></div>
+          </div>
         </header>
 
         {error && <p className="error-message">{error}</p>}
