@@ -306,3 +306,20 @@ export async function saveClientTallyMapping(clientId, data) {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
+
+const PROFORMAS_API = "http://127.0.0.1:8000/api/proforma-invoices";
+export async function getProformas() {
+  const response = await fetch(PROFORMAS_API + "/" + params);
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function createProforma(data) {
+  const response = await fetch(PROFORMAS_API + "/" + params, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data) });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function updateProformaStatus(id, status) {
+  const response = await fetch(PROFORMAS_API + "/" + id + "/status" + params, { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status}) });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
