@@ -27,6 +27,10 @@ import {
   updateClient,
   uploadClientDocument,
   updateClientStage,
+  updateClientDocumentStatus,
+  approveClientCredit,
+  approveClientFinance,
+  saveClientTallyMapping,
 } from "./services/api";
 import "./App.css";
 
@@ -1869,7 +1873,11 @@ function App() {
                 <td className="bill-actions">
                   <button type="button" onClick={()=>{setEditingClientId(client.id);setClientForm({...client,...client.billing_profile,...client.tax_profile,...client.credit_terms,client_code:client.client_code,legal_name:client.legal_name,country:client.country});}}>Edit</button>
                   <select aria-label="Onboarding stage" defaultValue="" onChange={async e=>{if(!e.target.value)return;try{await updateClientStage(client.id,e.target.value);setSuccess("Client stage updated.");await loadData();}catch(err){setError(err.message);}}}><option value="">Move stage...</option><option value="KYC">KYC</option><option value="COMMERCIAL_VALIDATION">Commercial validation</option><option value="CREDIT_TERMS">Credit terms</option><option value="FINANCE_APPROVAL">Finance approval</option><option value="TALLY_MAPPING">Tally mapping</option><option value="ACTIVE">Activate</option></select>
+                  <button type="button" onClick={async()=>{try{await approveClientCredit(client.id);setSuccess("Credit terms approved.");await loadData();}catch(err){setError(err.message);}}}>Approve Credit</button>
+                  <button type="button" onClick={async()=>{const ledger=window.prompt("Tally party ledger name?");if(ledger===null)return;const centre=window.prompt("Cost centre (optional)?")||"";try{await saveClientTallyMapping(client.id,{tally_party_ledger:ledger,cost_centre:centre});setSuccess("Tally mapping saved.");await loadData();}catch(err){setError(err.message);}}}>Tally Mapping</button>
+                  <button type="button" onClick={async()=>{try{await approveClientFinance(client.id);setSuccess("Finance approval recorded.");await loadData();}catch(err){setError(err.message);}}}>Finance Approve</button>
                   <label className="muted">Upload document</label><input type="file" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{await uploadClientDocument(client.id,"KYC_OR_CONTRACT",f);setSuccess("Client document uploaded.");await loadData();}catch(err){setError(err.message);}}}/>
+                  {(client.documents || []).map(doc=><div key={doc.id} className="muted">{doc.original_filename} — {doc.verification_status} {doc.verification_status!=="VERIFIED" && <button type="button" onClick={async()=>{try{await updateClientDocumentStatus(client.id,doc.id,"VERIFIED");setSuccess("KYC document marked verified.");await loadData();}catch(err){setError(err.message);}}}>Mark Verified</button>}</div>)}
                 </td></tr>)}
                 {clients.length===0 && <tr><td colSpan="7">No clients created yet.</td></tr>}
               </tbody></table>
