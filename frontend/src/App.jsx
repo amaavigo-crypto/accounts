@@ -1867,7 +1867,7 @@ function App() {
               <button type="button" onClick={() => setShowProformaForm(!showProformaForm)}>{showProformaForm ? "Close" : "+ Create Proforma"}</button>
             </div>
             {showProformaForm && (
-              {showClientForm && <form className="form-card" onSubmit={async (e) => {
+              <form className="form-card" onSubmit={async (e) => {
                 e.preventDefault(); setLoading(true); setError(""); setSuccess("");
                 try {
                   const payload = { ...proformaForm, client_id: Number(proformaForm.client_id), valid_until: proformaForm.valid_until || null, lines: proformaForm.lines.map(line => ({...line, quantity: Number(line.quantity), unit_price: Number(line.unit_price), discount_amount: Number(line.discount_amount || 0), tax_rate: Number(line.tax_rate || 0)})) };
