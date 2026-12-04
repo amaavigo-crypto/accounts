@@ -248,3 +248,37 @@ export async function approveInvoice(invoiceId, data = {}) {
 
   return response.json();
 }
+
+const CLIENTS_API = "http://127.0.0.1:8000/api/clients";
+
+export async function getClients(search = "", status = "") {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1", search, status });
+  const response = await fetch(`${CLIENTS_API}/?${query}`);
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function createClient(data) {
+  const response = await fetch(`${CLIENTS_API}/?tenant_id=1&company_id=1`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
+  });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function updateClient(id, data) {
+  const response = await fetch(`${CLIENTS_API}/${id}?tenant_id=1&company_id=1`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
+  });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function uploadClientDocument(id, documentType, file) {
+  const form = new FormData(); form.append("file", file);
+  const response = await fetch(`${CLIENTS_API}/${id}/documents?tenant_id=1&company_id=1&document_type=${encodeURIComponent(documentType)}`, { method: "POST", body: form });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+export async function updateClientStage(id, stage) {
+  const response = await fetch(`${CLIENTS_API}/${id}/stage?tenant_id=1&company_id=1&stage=${stage}`, { method: "POST" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
