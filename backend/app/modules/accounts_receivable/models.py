@@ -70,5 +70,12 @@ class ARReminderLog(Base):
     subject = Column(String(255), nullable=False)
     message = Column(Text, nullable=False)
     status = Column(String(30), nullable=False, default="DRAFT", index=True)
+    approved_by = Column(String(150))
+    approved_at = Column(DateTime)
+    rejected_by = Column(String(150))
+    rejected_at = Column(DateTime)
+    rejection_reason = Column(Text)
+    sent_at = Column(DateTime)
+    send_error = Column(Text)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
