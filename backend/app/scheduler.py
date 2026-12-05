@@ -1,0 +1,72 @@
+import logging
+from datetime import date
+
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from app import models_registry  # Ensure all SQLAlchemy models are registered.
+from app.database import SessionLocal
+from app.modules.accounts_receivable.models import ARInvoice
+from app.modules.accounts_receivable.reminder_service import generate_reminder_drafts
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("ar_reminder_scheduler")
+
+
+def run_daily_reminder_generation():
+    """Generate reminder drafts for every tenant/company with outstanding invoices."""
+    db = SessionLocal()
+    try:
+        company_scopes = db.query(
+            ARInvoice.tenant_id,
+            ARInvoice.company_id,
+        ).filter(
+            ARInvoice.outstanding_amount > 0,
+            ARInvoice.status != "CANCELLED",
+        ).distinct().all()
+
+        total_created = 0
+        for tenant_id, company_id in company_scopes:
+            try:
+                created = generate_reminder_drafts(
+                    db=db,
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    target_date=date.today(),
+                )
+                total_created += len(created)
+                logger.info(
+                    "Tenant %s / company %s: created %s reminder drafts",
+                    tenant_id, company_id, len(created),
+                )
+            except Exception:
+                db.rollback()
+                logger.exception(
+                    "Reminder generation failed for tenant %s / company %s",
+                    tenant_id, company_id,
+                )
+
+        logger.info("Daily reminder run completed. Total drafts created: %s", total_created)
+    finally:
+        db.close()
+
+
+def main():
+    scheduler = BlockingScheduler(timezone="Asia/Kolkata")
+    scheduler.add_job(
+        run_daily_reminder_generation,
+        trigger=CronTrigger(hour=9, minute=0, timezone="Asia/Kolkata"),
+        id="daily_ar_reminder_generation",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("AR reminder scheduler started. It will run daily at 09:00 Asia/Kolkata.")
+    scheduler.start()
+
+
+if __name__ == "__main__":
+    main()
