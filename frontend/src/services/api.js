@@ -353,7 +353,6 @@ export async function getARInvoice(invoiceId) {
 
 
 // Accounts Receivable reminder review and approval APIs
-const RECEIVABLES_API = "http://127.0.0.1:8000/api/receivables";
 
 export async function getARReminders(status = "") {
   const query = new URLSearchParams({ tenant_id: "1", company_id: "1", status });
