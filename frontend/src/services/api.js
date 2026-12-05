@@ -327,3 +327,26 @@ export async function updateProformaStatus(id, status, action_by, reason = null)
 export function getProformaPdfUrl(id) {
   return PROFORMAS_API + "/" + id + "/pdf" + params;
 }
+
+
+// Accounts Receivable APIs
+const RECEIVABLES_API = "http://127.0.0.1:8000/api/receivables";
+
+export async function getARInvoices(search = "", status = "") {
+  const query = new URLSearchParams({
+    tenant_id: "1",
+    company_id: "1",
+    search,
+    status: status === "ALL" ? "" : status,
+  });
+  const response = await fetch(`${RECEIVABLES_API}/invoices?${query}`);
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function getARInvoice(invoiceId) {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1" });
+  const response = await fetch(`${RECEIVABLES_API}/invoices/${invoiceId}?${query}`);
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
