@@ -36,6 +36,8 @@ import {
   createProforma,
   updateProformaStatus,
   getProformaPdfUrl,
+  getARInvoices,
+  getARInvoice,
 } from "./services/api";
 import "./App.css";
 
@@ -71,6 +73,7 @@ function App() {
     vendors: "/vendor-management",
     clients: "/client-management",
     proformas: "/proforma-invoices",
+    receivables: "/accounts-receivable",
   };
   const pathPages = Object.fromEntries(
     Object.entries(pagePaths).map(([page, path]) => [path, page])
@@ -82,6 +85,10 @@ function App() {
   const [vendors, setVendors] = useState([]);
   const [clients, setClients] = useState([]);
   const [proformas, setProformas] = useState([]);
+  const [arInvoices, setArInvoices] = useState([]);
+  const [arSearch, setArSearch] = useState("");
+  const [arStatusFilter, setArStatusFilter] = useState("ALL");
+  const [selectedARInvoice, setSelectedARInvoice] = useState(null);
   const [showProformaForm, setShowProformaForm] = useState(false);
   const [proformaForm, setProformaForm] = useState({ client_id: "", issue_date: new Date().toISOString().slice(0, 10), valid_until: "", currency: "INR", reference: "", payment_terms: "", notes: "", lines: [{ description: "", quantity: "1", unit_price: "0", discount_amount: "0", tax_rate: "0" }] });
   const [showClientForm, setShowClientForm] = useState(false);
@@ -158,7 +165,31 @@ function App() {
 
   useEffect(() => {
     loadData();
+    loadARData();
   }, []);
+
+  async function loadARData() {
+    try {
+      const data = await getARInvoices();
+      setArInvoices(data);
+    } catch (err) {
+      setError(err.message || "Could not load receivables.");
+    }
+  }
+
+  async function openARInvoice(invoice) {
+    setSelectedARInvoice(null);
+    setDetailsLoading(true);
+    setError("");
+    try {
+      const data = await getARInvoice(invoice.id);
+      setSelectedARInvoice(data);
+    } catch (err) {
+      setError(err.message || "Could not load receivable invoice details.");
+    } finally {
+      setDetailsLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (!pathPages[location.pathname]) {
@@ -212,6 +243,7 @@ function App() {
 
     setSelectedBill(null);
     setBillDetails(null);
+    setSelectedARInvoice(null);
     setInvoiceFile(null);
     setSelectedInvoiceText(null);
     setSelectedAIInvoice(null);
@@ -1101,6 +1133,9 @@ function App() {
           <div className={`nav-item ${activePage === "proformas" ? "active" : ""}`} onClick={() => navigateTo("proformas")}>
             <span className="nav-icon">▧</span><span>Proforma Invoices</span>
           </div>
+          <div className={`nav-item ${activePage === "receivables" ? "active" : ""}`} onClick={() => navigateTo("receivables")}>
+            <span className="nav-icon">₹</span><span>Accounts Receivable</span>
+          </div>
         </nav>
 
         <div className="sidebar-footer">
@@ -1122,7 +1157,9 @@ function App() {
                 ? "Vendor Management"
                 : activePage === "clients"
                 ? "Client Management"
-                : "Proforma Invoices"}
+                : activePage === "proformas"
+                ? "Proforma Invoices"
+                : "Accounts Receivable"}
             </h1>
 
             <p>
@@ -1132,7 +1169,9 @@ function App() {
                 ? "Manage your vendors and vendor information"
                 : activePage === "clients"
                 ? "Manage your clients and onboarding information"
-                : "Create and manage client proforma invoices"}
+                : activePage === "proformas"
+                ? "Create and manage client proforma invoices"
+                : "Monitor customer invoices and outstanding collections"}
             </p>
             </div>
           </div>
@@ -1181,6 +1220,112 @@ function App() {
 
         {error && <p className="error-message">{error}</p>}
         {success && <p className="success-message">{success}</p>}
+
+
+        {activePage === "receivables" && (() => {
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const filteredInvoices = arInvoices.filter((invoice) => {
+            const term = arSearch.trim().toLowerCase();
+            const matchesSearch = !term ||
+              String(invoice.invoice_number || "").toLowerCase().includes(term) ||
+              String(invoice.client_name || "").toLowerCase().includes(term);
+            const matchesStatus = arStatusFilter === "ALL" || invoice.status === arStatusFilter;
+            return matchesSearch && matchesStatus;
+          });
+          const outstanding = arInvoices.reduce((sum, item) => sum + Number(item.outstanding_amount || 0), 0);
+          const overdue = arInvoices.filter(item => item.status === "OVERDUE").reduce((sum, item) => sum + Number(item.outstanding_amount || 0), 0);
+          const dueSoon = arInvoices.filter(item => {
+            const due = new Date(item.due_date + "T00:00:00");
+            const days = Math.ceil((due - today) / 86400000);
+            return Number(item.outstanding_amount) > 0 && days >= 0 && days <= 7;
+          }).reduce((sum, item) => sum + Number(item.outstanding_amount || 0), 0);
+          const collected = arInvoices.reduce((sum, item) => sum + Number(item.amount_received || 0), 0);
+          const currency = (value, code = "INR") => new Intl.NumberFormat("en-IN", { style: "currency", currency: code, maximumFractionDigits: 2 }).format(value);
+          const ageing = [
+            { label: "Not yet due", amount: 0 },
+            { label: "1–30 days", amount: 0 },
+            { label: "31–60 days", amount: 0 },
+            { label: "61–90 days", amount: 0 },
+            { label: "90+ days", amount: 0 },
+          ];
+          arInvoices.forEach(item => {
+            const balance = Number(item.outstanding_amount || 0);
+            if (balance <= 0 || item.status === "CANCELLED") return;
+            const due = new Date(item.due_date + "T00:00:00");
+            const days = Math.floor((today - due) / 86400000);
+            if (days <= 0) ageing[0].amount += balance;
+            else if (days <= 30) ageing[1].amount += balance;
+            else if (days <= 60) ageing[2].amount += balance;
+            else if (days <= 90) ageing[3].amount += balance;
+            else ageing[4].amount += balance;
+          });
+          const statusClass = (status) => status === "PAID" ? "paid" : status === "OVERDUE" ? "overdue" : status === "PARTIALLY_PAID" ? "partially-paid" : status === "CANCELLED" ? "cancelled" : "upcoming";
+          return (
+            <>
+              <div className="stats-grid">
+                <div className="stat-card"><p>Total Outstanding</p><h2>{currency(outstanding)}</h2></div>
+                <div className="stat-card"><p>Overdue Outstanding</p><h2>{currency(overdue)}</h2></div>
+                <div className="stat-card"><p>Due in Next 7 Days</p><h2>{currency(dueSoon)}</h2></div>
+                <div className="stat-card"><p>Total Received</p><h2>{currency(collected)}</h2></div>
+              </div>
+              <section className="table-card">
+                <div className="section-header">
+                  <div><h2>Receivables Ageing</h2><p>Outstanding balances grouped by days past due date</p></div>
+                </div>
+                <div className="ar-ageing-grid">
+                  {ageing.map(bucket => <div className="ar-ageing-item" key={bucket.label}><span>{bucket.label}</span><strong>{currency(bucket.amount)}</strong></div>)}
+                </div>
+              </section>
+              {selectedARInvoice && (
+                <section className="form-card">
+                  <div className="section-header"><div><h2>Invoice Details – {selectedARInvoice.invoice_number}</h2><p>{selectedARInvoice.client_name}</p></div><button type="button" onClick={() => setSelectedARInvoice(null)}>Close</button></div>
+                  <div className="bill-details-grid">
+                    <p>Invoice Date: <strong>{selectedARInvoice.invoice_date}</strong></p>
+                    <p>Due Date: <strong>{selectedARInvoice.due_date}</strong></p>
+                    <p>Source: <strong>{selectedARInvoice.source_system}</strong></p>
+                    <p>Invoice Amount: <strong>{currency(Number(selectedARInvoice.invoice_amount), selectedARInvoice.currency)}</strong></p>
+                    <p>Amount Received: <strong>{currency(Number(selectedARInvoice.amount_received), selectedARInvoice.currency)}</strong></p>
+                    <p>Outstanding: <strong>{currency(Number(selectedARInvoice.outstanding_amount), selectedARInvoice.currency)}</strong></p>
+                    <p>Status: <strong>{selectedARInvoice.status}</strong></p>
+                    <p>Days Overdue: <strong>{selectedARInvoice.days_overdue || 0}</strong></p>
+                    <p>Notes: <strong>{selectedARInvoice.notes || "-"}</strong></p>
+                  </div>
+                </section>
+              )}
+              <section className="table-card">
+                <div className="section-header">
+                  <div><h2>Receivable Invoices</h2><p>{filteredInvoices.length} invoices</p></div>
+                  <button type="button" onClick={loadARData}>Refresh</button>
+                </div>
+                <div className="bill-filters ar-filters">
+                  <input placeholder="Search invoice or client..." value={arSearch} onChange={e => setArSearch(e.target.value)} />
+                  <select value={arStatusFilter} onChange={e => setArStatusFilter(e.target.value)}>
+                    <option value="ALL">All statuses</option>
+                    <option value="OPEN">Open</option>
+                    <option value="PARTIALLY_PAID">Partially paid</option>
+                    <option value="OVERDUE">Overdue</option>
+                    <option value="PAID">Paid</option>
+                    <option value="CANCELLED">Cancelled</option>
+                  </select>
+                </div>
+                {detailsLoading && <p className="muted">Loading invoice details...</p>}
+                <table>
+                  <thead><tr><th>Invoice Number</th><th>Client</th><th>Invoice Date</th><th>Due Date</th><th>Invoice Amount</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {filteredInvoices.map(item => <tr key={item.id}>
+                      <td>{item.invoice_number}</td><td>{item.client_name}</td><td>{item.invoice_date}</td><td>{item.due_date}</td>
+                      <td>{currency(Number(item.invoice_amount), item.currency)}</td><td>{currency(Number(item.outstanding_amount), item.currency)}</td>
+                      <td><span className={`status-badge ${statusClass(item.status)}`}>{item.status.replaceAll("_", " ")}</span></td>
+                      <td><button type="button" onClick={() => openARInvoice(item)}>View</button></td>
+                    </tr>)}
+                    {filteredInvoices.length === 0 && <tr><td colSpan="8">No receivable invoices found.</td></tr>}
+                  </tbody>
+                </table>
+              </section>
+            </>
+          );
+        })()}
 
         {/* ACCOUNTS PAYABLE PAGE */}
         {activePage === "payables" && (
