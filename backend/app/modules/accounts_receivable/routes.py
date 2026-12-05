@@ -8,6 +8,7 @@ from app.database import get_db
 from app.modules.client_management.models import Client
 from app.modules.accounts_receivable.models import ARInvoice, ARReminderLog
 from app.modules.accounts_receivable.schemas import ARInvoiceCreate
+from app.modules.accounts_receivable.reminder_service import generate_reminder_drafts
 
 router = APIRouter(
     prefix="/api/receivables",
@@ -235,56 +236,12 @@ def generate_ar_reminder_drafts(
     db: Session = Depends(get_db)
 ):
     """
-    Generate any due collection reminder drafts up to run_date.
+    Generate due collection reminder drafts up to run_date.
     Safe to run repeatedly: one draft per invoice and reminder stage.
     No email is sent by this endpoint.
     """
     target_date = run_date or date.today()
-    invoices = _invoice_query(db, tenant_id, company_id).filter(
-        ARInvoice.outstanding_amount > 0,
-        ARInvoice.status != "CANCELLED"
-    ).all()
-
-    created = []
-    for invoice in invoices:
-        days_overdue = (target_date - invoice.due_date).days
-        profile = invoice.client.billing_profile if invoice.client else None
-        recipient = None
-        if profile:
-            recipient = profile.accounts_email or profile.billing_email
-
-        for offset, stage, _label in REMINDER_STAGES:
-            stage_date = invoice.due_date + timedelta(days=offset)
-            if stage_date > target_date:
-                continue
-
-            exists = db.query(ARReminderLog.id).filter(
-                ARReminderLog.tenant_id == tenant_id,
-                ARReminderLog.company_id == company_id,
-                ARReminderLog.invoice_id == invoice.id,
-                ARReminderLog.reminder_stage == stage
-            ).first()
-            if exists:
-                continue
-
-            subject, message = _reminder_message(invoice, stage, days_overdue)
-            draft = ARReminderLog(
-                tenant_id=tenant_id,
-                company_id=company_id,
-                invoice_id=invoice.id,
-                reminder_stage=stage,
-                scheduled_for=stage_date,
-                recipient_email=recipient,
-                subject=subject,
-                message=message,
-                status="DRAFT" if recipient else "NEEDS_EMAIL"
-            )
-            db.add(draft)
-            created.append(draft)
-
-    db.commit()
-    for item in created:
-        db.refresh(item)
+    created = generate_reminder_drafts(db, tenant_id, company_id, target_date)
 
     return {
         "message": "Reminder drafts generated. No emails were sent.",
@@ -292,7 +249,6 @@ def generate_ar_reminder_drafts(
         "created_count": len(created),
         "reminders": [_serialize_reminder(item) for item in created]
     }
-
 
 @router.get("/reminders")
 def list_ar_reminder_drafts(
