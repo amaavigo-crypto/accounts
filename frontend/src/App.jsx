@@ -38,6 +38,11 @@ import {
   getProformaPdfUrl,
   getARInvoices,
   getARInvoice,
+  getARReminders,
+  updateARReminder,
+  approveARReminder,
+  rejectARReminder,
+  sendARReminder,
 } from "./services/api";
 import "./App.css";
 
@@ -86,6 +91,7 @@ function App() {
   const [clients, setClients] = useState([]);
   const [proformas, setProformas] = useState([]);
   const [arInvoices, setArInvoices] = useState([]);
+  const [arReminders, setArReminders] = useState([]);
   const [arSearch, setArSearch] = useState("");
   const [arStatusFilter, setArStatusFilter] = useState("ALL");
   const [selectedARInvoice, setSelectedARInvoice] = useState(null);
@@ -170,11 +176,63 @@ function App() {
 
   async function loadARData() {
     try {
-      const data = await getARInvoices();
+      const [data, reminders] = await Promise.all([getARInvoices(), getARReminders()]);
       setArInvoices(data);
+      setArReminders(reminders);
     } catch (err) {
       setError(err.message || "Could not load receivables.");
     }
+  }
+
+  async function refreshARReminders() {
+    const reminders = await getARReminders();
+    setArReminders(reminders);
+  }
+
+  async function handleEditARReminder(reminder) {
+    const recipient_email = window.prompt("Recipient email:", reminder.recipient_email || "");
+    if (recipient_email === null) return;
+    const subject = window.prompt("Email subject:", reminder.subject || "");
+    if (subject === null) return;
+    const message = window.prompt("Email message:", reminder.message || "");
+    if (message === null) return;
+    try {
+      await updateARReminder(reminder.id, { recipient_email, subject, message });
+      await refreshARReminders();
+      setSuccess("Reminder draft updated.");
+      setError("");
+    } catch (err) { setError(err.message || "Could not update reminder."); }
+  }
+
+  async function handleApproveARReminder(reminder) {
+    if (!window.confirm("Approve this reminder? It will NOT be emailed until you separately choose Send.")) return;
+    try {
+      await approveARReminder(reminder.id);
+      await refreshARReminders();
+      setSuccess("Reminder approved. It has not been sent.");
+      setError("");
+    } catch (err) { setError(err.message || "Could not approve reminder."); }
+  }
+
+  async function handleRejectARReminder(reminder) {
+    const reason = window.prompt("Enter rejection reason:");
+    if (!reason || !reason.trim()) return;
+    try {
+      await rejectARReminder(reminder.id, reason);
+      await refreshARReminders();
+      setSuccess("Reminder rejected.");
+      setError("");
+    } catch (err) { setError(err.message || "Could not reject reminder."); }
+  }
+
+  async function handleSendARReminder(reminder) {
+    if (!window.confirm(`Send this approved reminder to ${reminder.recipient_email}?`)) return;
+    try {
+      await sendARReminder(reminder.id);
+      await refreshARReminders();
+      setSuccess("Reminder email sent successfully.");
+      setError("");
+    } catch (err) { setError(err.message || "Could not send reminder email."); }
   }
 
   async function openARInvoice(invoice) {
@@ -1276,6 +1334,34 @@ function App() {
                 <div className="ar-ageing-grid">
                   {ageing.map(bucket => <div className="ar-ageing-item" key={bucket.label}><span>{bucket.label}</span><strong>{currency(bucket.amount)}</strong></div>)}
                 </div>
+              </section>
+              <section className="table-card">
+                <div className="section-header">
+                  <div><h2>Collection Reminder Approvals</h2><p>Review drafts before any email is sent</p></div>
+                  <button type="button" onClick={async () => { try { await refreshARReminders(); } catch (err) { setError(err.message); } }}>Refresh Reminders</button>
+                </div>
+                <table>
+                  <thead><tr><th>Invoice</th><th>Stage</th><th>Recipient</th><th>Scheduled</th><th>Status</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {arReminders.map(reminder => <tr key={reminder.id}>
+                      <td>{reminder.subject.split(": ").slice(1).join(": ") || reminder.invoice_id}</td>
+                      <td>{reminder.reminder_stage.replaceAll("_", " ")}</td>
+                      <td>{reminder.recipient_email || "Email missing"}</td>
+                      <td>{reminder.scheduled_for}</td>
+                      <td><span className="status-badge upcoming">{reminder.status.replaceAll("_", " ")}</span></td>
+                      <td>
+                        <div className="bill-actions">
+                          {["DRAFT", "NEEDS_EMAIL", "REJECTED"].includes(reminder.status) && <button type="button" onClick={() => handleEditARReminder(reminder)}>Edit</button>}
+                          {reminder.status === "DRAFT" && <button type="button" onClick={() => handleApproveARReminder(reminder)}>Approve</button>}
+                          {["DRAFT", "NEEDS_EMAIL"].includes(reminder.status) && <button type="button" onClick={() => handleRejectARReminder(reminder)}>Reject</button>}
+                          {reminder.status === "APPROVED" && <button type="button" onClick={() => handleSendARReminder(reminder)}>Send Email</button>}
+                        </div>
+                      </td>
+                    </tr>)}
+                    {arReminders.length === 0 && <tr><td colSpan="6">No reminder drafts available.</td></tr>}
+                  </tbody>
+                </table>
+                <p className="muted">Emails are sent only after approval and a separate Send Email action. SMTP configuration is required.</p>
               </section>
               {selectedARInvoice && (
                 <section className="form-card">
