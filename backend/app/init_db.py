@@ -29,4 +29,16 @@ with engine.begin() as connection:
         ADD COLUMN IF NOT EXISTS finance_approved_at TIMESTAMP
     """))
 
+with engine.begin() as connection:
+    connection.execute(text("""
+        ALTER TABLE ar_reminder_logs
+        ADD COLUMN IF NOT EXISTS approved_by VARCHAR(150),
+        ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS rejected_by VARCHAR(150),
+        ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS rejection_reason TEXT,
+        ADD COLUMN IF NOT EXISTS sent_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS send_error TEXT
+    """))
+
 print("Database tables created/updated successfully!")
