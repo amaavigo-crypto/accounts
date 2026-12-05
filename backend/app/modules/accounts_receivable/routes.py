@@ -1,5 +1,8 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
+import os
+import smtplib
+from email.message import EmailMessage
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
@@ -227,3 +230,148 @@ def list_ar_reminder_drafts(
         ARReminderLog.id.desc()
     ).all()
     return [_serialize_reminder(item) for item in reminders]
+
+
+@router.put("/reminders/{reminder_id}")
+def edit_ar_reminder(
+    reminder_id: int,
+    tenant_id: int,
+    company_id: int,
+    data: dict,
+    db: Session = Depends(get_db),
+):
+    reminder = db.query(ARReminderLog).filter(
+        ARReminderLog.id == reminder_id,
+        ARReminderLog.tenant_id == tenant_id,
+        ARReminderLog.company_id == company_id,
+    ).first()
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    if reminder.status not in ("DRAFT", "NEEDS_EMAIL", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Only draft or rejected reminders can be edited")
+    allowed = {"recipient_email", "subject", "message"}
+    if set(data.keys()) - allowed:
+        raise HTTPException(status_code=400, detail="Only recipient_email, subject and message can be edited")
+    for key in allowed:
+        if key in data:
+            value = data[key]
+            if not isinstance(value, str) or not value.strip():
+                raise HTTPException(status_code=400, detail=f"{key} must not be empty")
+            setattr(reminder, key, value.strip())
+    if reminder.recipient_email:
+        reminder.status = "DRAFT"
+    db.commit()
+    db.refresh(reminder)
+    return {"message": "Reminder draft updated", "reminder": _serialize_reminder(reminder)}
+
+
+@router.post("/reminders/{reminder_id}/approve")
+def approve_ar_reminder(
+    reminder_id: int,
+    tenant_id: int,
+    company_id: int,
+    action_by: str = "Demo User",
+    db: Session = Depends(get_db),
+):
+    reminder = db.query(ARReminderLog).filter(
+        ARReminderLog.id == reminder_id,
+        ARReminderLog.tenant_id == tenant_id,
+        ARReminderLog.company_id == company_id,
+    ).first()
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    if reminder.status != "DRAFT":
+        raise HTTPException(status_code=400, detail="Only complete draft reminders can be approved")
+    if not reminder.recipient_email:
+        raise HTTPException(status_code=400, detail="Recipient email is required before approval")
+    reminder.status = "APPROVED"
+    reminder.approved_by = action_by.strip() or "Demo User"
+    reminder.approved_at = datetime.utcnow()
+    reminder.rejected_by = None
+    reminder.rejected_at = None
+    reminder.rejection_reason = None
+    db.commit()
+    db.refresh(reminder)
+    return {"message": "Reminder approved. It has not been sent.", "reminder": _serialize_reminder(reminder)}
+
+
+@router.post("/reminders/{reminder_id}/reject")
+def reject_ar_reminder(
+    reminder_id: int,
+    tenant_id: int,
+    company_id: int,
+    action_by: str = "Demo User",
+    reason: str = "",
+    db: Session = Depends(get_db),
+):
+    reminder = db.query(ARReminderLog).filter(
+        ARReminderLog.id == reminder_id,
+        ARReminderLog.tenant_id == tenant_id,
+        ARReminderLog.company_id == company_id,
+    ).first()
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    if reminder.status not in ("DRAFT", "NEEDS_EMAIL"):
+        raise HTTPException(status_code=400, detail="This reminder cannot be rejected in its current status")
+    if not reason.strip():
+        raise HTTPException(status_code=400, detail="A rejection reason is required")
+    reminder.status = "REJECTED"
+    reminder.rejected_by = action_by.strip() or "Demo User"
+    reminder.rejected_at = datetime.utcnow()
+    reminder.rejection_reason = reason.strip()
+    db.commit()
+    db.refresh(reminder)
+    return {"message": "Reminder rejected", "reminder": _serialize_reminder(reminder)}
+
+
+@router.post("/reminders/{reminder_id}/send")
+def send_approved_ar_reminder(
+    reminder_id: int,
+    tenant_id: int,
+    company_id: int,
+    db: Session = Depends(get_db),
+):
+    reminder = db.query(ARReminderLog).filter(
+        ARReminderLog.id == reminder_id,
+        ARReminderLog.tenant_id == tenant_id,
+        ARReminderLog.company_id == company_id,
+    ).first()
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    if reminder.status != "APPROVED":
+        raise HTTPException(status_code=400, detail="Only approved reminders can be sent")
+    required = ["SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"]
+    missing = [name for name in required if not os.getenv(name)]
+    if missing:
+        raise HTTPException(status_code=503, detail="Email is not configured. Missing settings: " + ", ".join(missing))
+    if not reminder.recipient_email:
+        raise HTTPException(status_code=400, detail="Recipient email is missing")
+
+    email = EmailMessage()
+    email["Subject"] = reminder.subject
+    email["From"] = os.getenv("SMTP_FROM_EMAIL")
+    email["To"] = reminder.recipient_email
+    email.set_content(reminder.message)
+    try:
+        port = int(os.getenv("SMTP_PORT", "587"))
+        with smtplib.SMTP(os.getenv("SMTP_HOST"), port, timeout=30) as server:
+            server.starttls()
+            server.login(os.getenv("SMTP_USERNAME"), os.getenv("SMTP_PASSWORD"))
+            server.send_message(email)
+        reminder.status = "SENT"
+        reminder.sent_at = datetime.utcnow()
+        reminder.send_error = None
+        db.commit()
+        db.refresh(reminder)
+        return {"message": "Approved reminder email sent", "reminder": _serialize_reminder(reminder)}
+    except Exception as exc:
+        db.rollback()
+        reminder = db.query(ARReminderLog).filter(
+            ARReminderLog.id == reminder_id,
+            ARReminderLog.tenant_id == tenant_id,
+            ARReminderLog.company_id == company_id,
+        ).first()
+        reminder.status = "SEND_FAILED"
+        reminder.send_error = str(exc)[:2000]
+        db.commit()
+        raise HTTPException(status_code=502, detail="Email sending failed: " + str(exc))
