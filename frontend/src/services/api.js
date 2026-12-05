@@ -350,3 +350,43 @@ export async function getARInvoice(invoiceId) {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
+
+
+// Accounts Receivable reminder review and approval APIs
+const RECEIVABLES_API = "http://127.0.0.1:8000/api/receivables";
+
+export async function getARReminders(status = "") {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1", status });
+  const response = await fetch(`${RECEIVABLES_API}/reminders?${query}`);
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function updateARReminder(id, data) {
+  const response = await fetch(`${RECEIVABLES_API}/reminders/${id}?tenant_id=1&company_id=1`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function approveARReminder(id, actionBy = "Demo User") {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1", action_by: actionBy });
+  const response = await fetch(`${RECEIVABLES_API}/reminders/${id}/approve?${query}`, { method: "POST" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function rejectARReminder(id, reason, actionBy = "Demo User") {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1", action_by: actionBy, reason });
+  const response = await fetch(`${RECEIVABLES_API}/reminders/${id}/reject?${query}`, { method: "POST" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+export async function sendARReminder(id) {
+  const query = new URLSearchParams({ tenant_id: "1", company_id: "1" });
+  const response = await fetch(`${RECEIVABLES_API}/reminders/${id}/send?${query}`, { method: "POST" });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
