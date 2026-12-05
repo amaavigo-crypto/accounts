@@ -488,3 +488,38 @@ tbody tr:hover { background:#f8faff; }
   object-fit: contain;
   border-radius: 7px;
 }
+
+
+/* Accounts Receivable dashboard */
+.ar-ageing-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+.ar-ageing-item {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 15px;
+  background: #f8faff;
+  border: 1px solid #e7ecf3;
+  border-radius: 10px;
+}
+.ar-ageing-item span {
+  color: #778398;
+  font-size: 10px;
+  font-weight: 700;
+}
+.ar-ageing-item strong {
+  color: #243247;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.ar-filters { margin: 0 0 16px; }
+.ar-filters input { flex: 1 1 260px; }
+@media (max-width: 1000px) {
+  .ar-ageing-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .ar-ageing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
