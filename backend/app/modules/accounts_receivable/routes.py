@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -170,48 +170,6 @@ def get_ar_invoice(
     if not invoice:
         raise HTTPException(status_code=404, detail="Receivable invoice not found")
     return _serialize_invoice(invoice)
-
-
-# FIN-009 reminder stages. These are draft-only; this module never sends email.
-REMINDER_STAGES = [
-    (-7, "PRE_DUE_7", "Payment reminder - 7 days until due"),
-    (-3, "PRE_DUE_3", "Payment reminder - 3 days until due"),
-    (0, "DUE_TODAY", "Payment due today"),
-    (3, "OVERDUE_3", "Payment follow-up - 3 days overdue"),
-    (7, "OVERDUE_7", "Payment follow-up - 7 days overdue"),
-    (15, "OVERDUE_15", "Payment escalation - 15 days overdue"),
-    (30, "OVERDUE_30", "Payment escalation - 30 days overdue"),
-    (60, "OVERDUE_60", "Critical overdue payment - 60 days"),
-    (90, "OVERDUE_90", "Critical overdue payment - 90 days"),
-]
-
-
-def _reminder_message(invoice: ARInvoice, stage: str, days_overdue: int):
-    client_name = invoice.client_name or "Client"
-    amount = f"{invoice.currency} {Decimal(str(invoice.outstanding_amount or 0)):,.2f}"
-    invoice_date = invoice.invoice_date.strftime("%d %b %Y")
-    due_date = invoice.due_date.strftime("%d %b %Y")
-
-    if days_overdue < 0:
-        opening = f"This is a courteous reminder that invoice {invoice.invoice_number} is approaching its due date."
-    elif days_overdue == 0:
-        opening = f"This is a reminder that invoice {invoice.invoice_number} is due today."
-    else:
-        opening = f"Our records show that invoice {invoice.invoice_number} is overdue by {days_overdue} days."
-
-    message = (
-        f"Dear {client_name},\n\n"
-        f"{opening}\n\n"
-        f"Invoice number: {invoice.invoice_number}\n"
-        f"Invoice date: {invoice_date}\n"
-        f"Due date: {due_date}\n"
-        f"Outstanding amount: {amount}\n\n"
-        "If you have already made the payment, please ignore this reminder and share the payment reference "
-        "so we can update our records. If you need any clarification, please contact our accounts team.\n\n"
-        "Regards,\nAccounts Team"
-    )
-    subject = f"{stage.replace('_', ' ').title()}: {invoice.invoice_number}"
-    return subject, message
 
 
 def _serialize_reminder(reminder: ARReminderLog):
