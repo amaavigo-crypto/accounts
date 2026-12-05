@@ -199,15 +199,15 @@ def _reminder_message(invoice: ARInvoice, stage: str, days_overdue: int):
         opening = f"Our records show that invoice {invoice.invoice_number} is overdue by {days_overdue} days."
 
     message = (
-        f"Dear {client_name},\\n\\n"
-        f"{opening}\\n\\n"
-        f"Invoice number: {invoice.invoice_number}\\n"
-        f"Invoice date: {invoice_date}\\n"
-        f"Due date: {due_date}\\n"
-        f"Outstanding amount: {amount}\\n\\n"
+        f"Dear {client_name},\n\n"
+        f"{opening}\n\n"
+        f"Invoice number: {invoice.invoice_number}\n"
+        f"Invoice date: {invoice_date}\n"
+        f"Due date: {due_date}\n"
+        f"Outstanding amount: {amount}\n\n"
         "If you have already made the payment, please ignore this reminder and share the payment reference "
-        "so we can update our records. If you need any clarification, please contact our accounts team.\\n\\n"
-        "Regards,\\nAccounts Team"
+        "so we can update our records. If you need any clarification, please contact our accounts team.\n\n"
+        "Regards,\nAccounts Team"
     )
     subject = f"{stage.replace('_', ' ').title()}: {invoice.invoice_number}"
     return subject, message
