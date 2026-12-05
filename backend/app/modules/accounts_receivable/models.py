@@ -49,3 +49,26 @@ class ARInvoice(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     client = relationship("Client")
+
+class ARReminderLog(Base):
+    __tablename__ = "ar_reminder_logs"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "company_id", "invoice_id", "reminder_stage",
+            name="uq_ar_reminder_stage_per_invoice"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    invoice_id = Column(Integer, ForeignKey("ar_invoices.id"), nullable=False, index=True)
+
+    reminder_stage = Column(String(30), nullable=False)
+    scheduled_for = Column(Date, nullable=False)
+    recipient_email = Column(String(150))
+    subject = Column(String(255), nullable=False)
+    message = Column(Text, nullable=False)
+    status = Column(String(30), nullable=False, default="DRAFT", index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
