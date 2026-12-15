@@ -30,7 +30,7 @@ def get_bill_balance(db: Session, bill: VendorBill):
         (payment.amount for payment in bill.payments),
         Decimal("0")
     )
-    return bill.total_amount - paid
+    return bill.total_amount - (bill.tds_amount or Decimal("0")) - paid
 
 
 # -----------------------------------------
@@ -110,7 +110,7 @@ def list_bills(
             payment_status = "PAID"
         elif bill.due_date < today:
             payment_status = "OVERDUE"
-        elif balance < bill.total_amount:
+        elif balance < bill.total_amount - (bill.tds_amount or Decimal("0")):
             payment_status = "PARTIALLY PAID"
         else:
             payment_status = "UNPAID"
@@ -137,7 +137,9 @@ def list_bills(
             "bill_date": bill.bill_date,
             "due_date": bill.due_date,
             "total_amount": bill.total_amount,
-            "paid_amount": bill.total_amount - balance,
+            "paid_amount": bill.total_amount - (bill.tds_amount or Decimal("0")) - balance,
+        "tds_amount": bill.tds_amount,
+        "journal_id": bill.journal_id,
             "outstanding": balance,
             "payment_status": payment_status,
             "due_status": due_status
@@ -188,7 +190,9 @@ def get_bill_details(
         "subtotal": bill.subtotal,
         "tax_amount": bill.tax_amount,
         "total_amount": bill.total_amount,
-        "paid_amount": bill.total_amount - balance,
+        "paid_amount": bill.total_amount - (bill.tds_amount or Decimal("0")) - balance,
+        "tds_amount": bill.tds_amount,
+        "journal_id": bill.journal_id,
         "outstanding": balance,
         "status": bill.status,
         "payments": [
@@ -293,6 +297,12 @@ def update_bill(
         raise HTTPException(
             status_code=404,
             detail="Bill not found"
+        )
+
+    if bill.journal_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Bill is posted to the books; correct it with a debit note or journal"
         )
 
     if bill.status == "CANCELLED":
@@ -441,6 +451,12 @@ def cancel_bill(
         raise HTTPException(
             status_code=404,
             detail="Bill not found"
+        )
+
+    if bill.journal_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Bill is posted to the books; correct it with a debit note or journal"
         )
 
     if bill.status == "CANCELLED":

@@ -1,36 +1,44 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app import models_registry  # noqa: F401  registers all SQLAlchemy models
+from app.core.config import settings
+from app.core.deps import legacy_guard
 from app.database import test_database_connection
-from app import models_registry
 
+from app.core.auth_routes import router as auth_router
+from app.core.exception_routes import router as governance_router
 from app.modules.accounts_payable.routes import router as payables_router
 from app.modules.vendor_management.routes import router as vendors_router
 from app.modules.invoice_processing.routes import router as invoices_router
 from app.modules.client_management.routes import router as clients_router
 from app.modules.proforma_invoices.routes import router as proforma_router
 from app.modules.accounts_receivable.routes import router as receivables_router
+from app.modules.foundation.routes import router as foundation_router
+from app.modules.ledger.routes import router as ledger_router
+from app.modules.integrations.tally.routes import router as tally_router
+from app.modules.tax_invoices.routes import router as tax_invoice_router
+from app.modules.receipts.routes import router as receipts_router
+from app.modules.payables_posting.routes import router as payables_posting_router
+from app.modules.reporting.routes import router as reporting_router
 
-app = FastAPI(
-    title="AI Bookkeeping & Accounts Automation",
-    version="1.0.0"
-)
+app = FastAPI(title="AI Bookkeeping & Accounts Automation", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Register module routers
-app.include_router(payables_router)
-app.include_router(vendors_router)
-app.include_router(invoices_router)
-app.include_router(clients_router)
-app.include_router(proforma_router)
-app.include_router(receivables_router)
+# Pre-existing modules: now authenticated and company-scoped.
+for legacy in (payables_router, vendors_router, invoices_router, clients_router, proforma_router, receivables_router):
+    app.include_router(legacy, dependencies=[Depends(legacy_guard)])
+
+for router in (auth_router, governance_router, foundation_router, ledger_router, tally_router,
+               tax_invoice_router, receipts_router, payables_posting_router, reporting_router):
+    app.include_router(router)
 
 
 @app.get("/")

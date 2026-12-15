@@ -18,3 +18,14 @@ from app.modules.proforma_invoices import models as proforma_models
 
 # Accounts Receivable models
 from app.modules.accounts_receivable import models as ar_models
+
+# Core: users, roles, audit, exceptions
+from app.core import models as core_models
+
+# Accounting foundation, ledger, integrations
+from app.modules.foundation import models as foundation_models
+from app.modules.ledger import models as ledger_models
+from app.modules.integrations.tally import models as tally_models
+from app.modules.tax_invoices import models as tax_invoice_models
+from app.modules.receipts import models as receipt_models
+from app.modules.payables_posting import models as payables_posting_models

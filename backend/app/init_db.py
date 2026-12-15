@@ -41,4 +41,40 @@ with engine.begin() as connection:
         ADD COLUMN IF NOT EXISTS send_error TEXT
     """))
 
+with engine.begin() as connection:
+    # v2: company legal/tax configuration, party ledgers, posting links
+    connection.execute(text("""
+        ALTER TABLE companies
+        ADD COLUMN IF NOT EXISTS code VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS legal_name VARCHAR(200),
+        ADD COLUMN IF NOT EXISTS entity_type VARCHAR(20),
+        ADD COLUMN IF NOT EXISTS pan VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS tan VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS cin_llpin VARCHAR(30),
+        ADD COLUMN IF NOT EXISTS state_code VARCHAR(2),
+        ADD COLUMN IF NOT EXISTS registered_address TEXT,
+        ADD COLUMN IF NOT EXISTS base_currency VARCHAR(3) NOT NULL DEFAULT 'INR',
+        ADD COLUMN IF NOT EXISTS einvoice_applicable BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS lut_number VARCHAR(60),
+        ADD COLUMN IF NOT EXISTS lut_valid_from DATE,
+        ADD COLUMN IF NOT EXISTS lut_valid_to DATE,
+        ADD COLUMN IF NOT EXISTS tally_company_name VARCHAR(200),
+        ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE
+    """))
+    connection.execute(text("""
+        ALTER TABLE vendors
+        ADD COLUMN IF NOT EXISTS pan VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS state_code VARCHAR(2),
+        ADD COLUMN IF NOT EXISTS tally_ledger_name VARCHAR(200)
+    """))
+    connection.execute(text("""
+        ALTER TABLE vendor_bills
+        ADD COLUMN IF NOT EXISTS tds_amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS journal_id INTEGER REFERENCES journal_entries(id)
+    """))
+    connection.execute(text("""
+        ALTER TABLE vendor_payments
+        ADD COLUMN IF NOT EXISTS journal_id INTEGER REFERENCES journal_entries(id)
+    """))
+
 print("Database tables created/updated successfully!")

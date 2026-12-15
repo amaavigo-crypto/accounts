@@ -33,6 +33,8 @@ class VendorBill(Base):
 
     currency = Column(String(3), default="INR")
     status = Column(String(30), default="APPROVED")
+    tds_amount = Column(Numeric(14, 2), nullable=False, default=0)
+    journal_id = Column(Integer, ForeignKey("journal_entries.id"))
     created_at = Column(DateTime, default=datetime.utcnow)
 
     vendor = relationship("Vendor")
@@ -56,6 +58,7 @@ class VendorPayment(Base):
     payment_method = Column(String(50))
     reference = Column(String(100))
     notes = Column(Text)
+    journal_id = Column(Integer, ForeignKey("journal_entries.id"))
 
     created_at = Column(DateTime, default=datetime.utcnow)
 

@@ -15,3 +15,6 @@ class Vendor(Base):
     email = Column(String(150))
     phone = Column(String(20))
     gstin = Column(String(20))
+    pan = Column(String(10))
+    state_code = Column(String(2))
+    tally_ledger_name = Column(String(200))

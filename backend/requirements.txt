@@ -9,3 +9,5 @@ pymupdf
 groq
 reportlab
 apscheduler>=3.10,<4.0
+pyjwt>=2.8
+passlib>=1.7.4

@@ -4,7 +4,9 @@ from decimal import Decimal
 
 from app.database import SessionLocal
 from app.shared.models import Tenant, Company
-from app.modules.accounts_payable.models import Vendor, VendorBill
+from app.modules.vendor_management.models import Vendor
+from app.modules.accounts_payable.models import VendorBill
+from app import models_registry  # noqa: F401
 
 db = SessionLocal()
 
