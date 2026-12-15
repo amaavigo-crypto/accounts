@@ -1,0 +1,65 @@
+# Amaavigo AI Bookkeeping & Accounts Automation
+
+Multi-company bookkeeping for Amaavigo Digital Solutions LLP and Puratech Consultancy Solutions Pvt Ltd.
+TallyPrime stays the official books; this system prepares, approves and verifies everything around it.
+
+- `backend/` — FastAPI + SQLAlchemy + PostgreSQL
+- `frontend/` — React (Vite)
+- `connector/` — Windows-side Tally connector (outbound polling, no open ports)
+- `docs/IMPLEMENTATION_STATUS.md` — what is built vs the process document (FIN-001…FIN-040)
+
+## Core rules enforced in code
+
+- Login required (JWT). Company access comes from the user's roles, not from the request.
+- Maker-checker: the creator of an invoice, receipt, journal, credit note, bill posting or tax rule cannot approve it. Approval matrix by amount per company.
+- Every journal balances, uses Decimal amounts, respects period locks and an idempotency key.
+- Approved entries are immutable. Corrections are reversals or credit notes.
+- Proforma never posts. Tax invoice → sales journal + AR open item + Tally outbox in one DB transaction.
+- GST rates come only from CA-approved, effective-dated tax rules. No rule → calculation stops.
+- Tally sync uses a transactional outbox. Timeouts become UNCERTAIN and are reconciled (lookup by reference) before any retry. Every voucher is read back and compared.
+- Append-only audit log and a finance exception register.
+
+## Run locally
+
+```bash
+# Postgres running locally, then:
+cd backend
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env            # set DATABASE_URL and JWT_SECRET
+python -m app.init_db
+python -m app.bootstrap --tenant "Amaavigo Group" --company "Amaavigo Digital Solutions LLP" --code AMA --email you@company.com
+python -m app.bootstrap --tenant-id 1 --company "Puratech Consultancy Solutions Pvt Ltd" --code PUR --email you@company.com
+uvicorn app.main:app --reload
+python -m app.scheduler          # separate process: reminders, compliance, Tally sweep
+
+cd ../frontend && npm install && npm run dev   # VITE_API_URL defaults to http://127.0.0.1:8000
+```
+
+Then in the app (or API): Settings → load defaults → fill company GST/PAN/state/Tally name →
+CA approves GST rules → add service items → add users and roles.
+
+## Production (GoDaddy VPS)
+
+```bash
+export POSTGRES_PASSWORD=...      # strong
+cp backend/.env.example backend/.env   # JWT_SECRET, CORS_ORIGINS, SMTP, GROQ
+docker compose up -d --build
+docker compose exec api python -m app.bootstrap ...
+```
+Put Caddy/nginx with HTTPS in front of port 8000. Back up the `pgdata` volume (encrypted, off-server).
+
+## Tests
+
+```bash
+cd backend && pytest        # needs a Postgres test DB: DATABASE_URL=...accounts_test
+```
+Covers the document's UAT items: CGST/SGST and IGST invoices, export under LUT, one billing event → one invoice,
+maker-checker, missing tax rule, e-invoice IRN gate, credit notes, TDS receipts, partial/over-allocation,
+advances, balanced journals and reports, period lock, company isolation, AP posting with TDS, Tally
+outbox verify / mismatch / uncertain / reject, connector against a fake Tally, bank reconciliation,
+compliance evidence.
+
+## Roles
+
+ADMIN, SALES, ACCOUNTS (preparer), FINANCE_REVIEWER, APPROVER, CA, AUDITOR (read-only).

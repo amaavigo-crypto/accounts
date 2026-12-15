@@ -21,6 +21,8 @@ from app.modules.tax_invoices.routes import router as tax_invoice_router
 from app.modules.receipts.routes import router as receipts_router
 from app.modules.payables_posting.routes import router as payables_posting_router
 from app.modules.reporting.routes import router as reporting_router
+from app.modules.banking.routes import router as banking_router
+from app.modules.compliance.routes import router as compliance_router
 
 app = FastAPI(title="AI Bookkeeping & Accounts Automation", version="2.0.0")
 
@@ -37,7 +39,8 @@ for legacy in (payables_router, vendors_router, invoices_router, clients_router,
     app.include_router(legacy, dependencies=[Depends(legacy_guard)])
 
 for router in (auth_router, governance_router, foundation_router, ledger_router, tally_router,
-               tax_invoice_router, receipts_router, payables_posting_router, reporting_router):
+               tax_invoice_router, receipts_router, payables_posting_router, reporting_router,
+               banking_router, compliance_router):
     app.include_router(router)
 
 

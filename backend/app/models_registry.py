@@ -29,3 +29,5 @@ from app.modules.integrations.tally import models as tally_models
 from app.modules.tax_invoices import models as tax_invoice_models
 from app.modules.receipts import models as receipt_models
 from app.modules.payables_posting import models as payables_posting_models
+from app.modules.banking import models as banking_models
+from app.modules.compliance import models as compliance_models

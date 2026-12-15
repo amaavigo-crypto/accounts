@@ -1,0 +1,6 @@
+[connector]
+server_url = https://accounts.example.com
+token = PASTE_TOKEN_HERE
+tally_url = http://127.0.0.1:9000
+poll_seconds = 15
+tally_timeout = 60

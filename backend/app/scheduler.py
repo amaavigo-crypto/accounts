@@ -54,12 +54,42 @@ def run_daily_reminder_generation():
         db.close()
 
 
+def run_daily_finance_jobs():
+    """Compliance task generation + reminders, and Tally stale-claim sweep."""
+    from app.modules.compliance.models import ComplianceObligation
+    from app.modules.compliance.routes import generate_tasks, run_reminders
+    from app.modules.integrations.tally.services import sweep_stale_claims
+
+    db = SessionLocal()
+    try:
+        scopes = db.query(ComplianceObligation.tenant_id, ComplianceObligation.company_id).filter(
+            ComplianceObligation.applicable.is_(True)).distinct().all()
+        created = sum(generate_tasks(db, t, c) for t, c in scopes)
+        reminders = run_reminders(db)
+        swept = sweep_stale_claims(db)
+        db.commit()
+        logger.info("Compliance tasks created %s, reminders %s, stale Tally claims %s", created, reminders, swept)
+    except Exception:
+        db.rollback()
+        logger.exception("Daily finance jobs failed")
+    finally:
+        db.close()
+
+
 def main():
     scheduler = BlockingScheduler(timezone="Asia/Kolkata")
     scheduler.add_job(
         run_daily_reminder_generation,
         trigger=CronTrigger(hour=9, minute=0, timezone="Asia/Kolkata"),
         id="daily_ar_reminder_generation",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        run_daily_finance_jobs,
+        trigger=CronTrigger(hour=8, minute=30, timezone="Asia/Kolkata"),
+        id="daily_finance_jobs",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
