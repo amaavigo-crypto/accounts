@@ -3,9 +3,11 @@ import { Banking, Compliance, Governance, PayablesPosting, TallySync } from "./O
 import { Dashboard, Journals, Reports } from "./Books";
 import { Receipts, TaxInvoices } from "./Sales";
 import { Setup } from "./Setup";
+import { ClientOnboarding } from "./Clients";
 
 export const FINANCE_PAGES = [
   { slug: "dashboard", label: "Dashboard", icon: "◫", title: "Finance dashboard", sub: "Books, receivables, sync health", el: Dashboard },
+  { slug: "clients", label: "Client Onboarding", icon: "◎", title: "Client onboarding", sub: "KYC, credit, finance approval, Tally mapping → ACTIVE", el: ClientOnboarding },
   { slug: "tax-invoices", label: "Tax Invoices", icon: "₹", title: "GST tax invoices & credit notes", sub: "Draft → approve → issue → books → Tally", el: TaxInvoices },
   { slug: "receipts", label: "Receipts & Advances", icon: "⇣", title: "Receipts, TDS and advances", sub: "Allocate bank credits to invoices", el: Receipts },
   { slug: "payables-posting", label: "Bills → Books", icon: "⇡", title: "Vendor bill & payment posting", sub: "Input GST, TDS payable, maker-checker", el: PayablesPosting },
