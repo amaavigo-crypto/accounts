@@ -6,6 +6,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
+from app.core.deps import Scope, get_scope
 from app.database import get_db
 from app.modules.client_management.models import (
     Client, ClientBillingProfile, ClientTaxProfile, ClientCreditTerms,
@@ -141,7 +142,9 @@ def update_onboarding_stage(client_id: int, stage: str, tenant_id: int, company_
     return {"message":"Onboarding stage updated","stage":stage,"status":client.status}
 
 @router.post("/{client_id}/approve-finance")
-def approve_client_finance(client_id: int, approved_by: str, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+def approve_client_finance(client_id: int, tenant_id: int, company_id: int, approved_by: str = "", scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    scope.require("FINANCE_REVIEWER", "APPROVER")
+    approved_by = scope.actor
     client = _find_client(db, client_id, tenant_id, company_id)
     if not client.billing_profile or not client.billing_profile.billing_email:
         raise HTTPException(status_code=400, detail="Billing email is required")
@@ -158,7 +161,9 @@ def approve_client_finance(client_id: int, approved_by: str, tenant_id: int, com
 
 
 @router.post("/{client_id}/approve-credit")
-def approve_credit_terms(client_id: int, approved_by: str, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+def approve_credit_terms(client_id: int, tenant_id: int, company_id: int, approved_by: str = "", scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    scope.require("FINANCE_REVIEWER", "APPROVER")
+    approved_by = scope.actor
     client = _find_client(db, client_id, tenant_id, company_id)
     client.credit_terms.approval_status = "APPROVED"
     client.credit_terms.approved_by = approved_by
@@ -168,7 +173,9 @@ def approve_credit_terms(client_id: int, approved_by: str, tenant_id: int, compa
     return {"message":"Credit terms approved; finance approval is next"}
 
 @router.put("/{client_id}/tally-mapping")
-def update_tally_mapping(client_id: int, data: ClientTallyMappingUpdate, mapped_by: str, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+def update_tally_mapping(client_id: int, data: ClientTallyMappingUpdate, tenant_id: int, company_id: int, mapped_by: str = "", scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    scope.require("ACCOUNTS", "FINANCE_REVIEWER")
+    mapped_by = scope.actor
     client = _find_client(db, client_id, tenant_id, company_id)
     if not client.tally_mapping:
         client.tally_mapping = ClientTallyMapping()

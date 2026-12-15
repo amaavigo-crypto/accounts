@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.core.deps import Scope, get_scope
 from app.database import get_db, SessionLocal
 from app.modules.invoice_processing.models import InvoiceDocument
 from app.modules.vendor_management.models import Vendor
@@ -1187,6 +1188,7 @@ def save_invoice_review(
     data: dict,
     tenant_id: int,
     company_id: int,
+    scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db)
 ):
     invoice = get_invoice_or_404(
@@ -1201,7 +1203,7 @@ def save_invoice_review(
 
     reviewed_data = data.get("reviewed_data")
     vendor_id = data.get("vendor_id")
-    reviewed_by = data.get("reviewed_by", "Accountant")
+    reviewed_by = scope.actor
 
     if not isinstance(reviewed_data, dict):
         raise HTTPException(400, "reviewed_data must be an object")
@@ -1251,11 +1253,15 @@ def approve_invoice(
     data: dict,
     tenant_id: int,
     company_id: int,
+    scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db)
 ):
     invoice = get_invoice_or_404(
         db, invoice_id, tenant_id, company_id
     )
+
+    if invoice.reviewed_by and invoice.reviewed_by == scope.actor and not invoice.approved_vendor_bill_id:
+        raise HTTPException(403, "Maker-checker: the reviewer cannot also approve this bill")
 
     # Prevent repeated approval.
     if invoice.approved_vendor_bill_id:
@@ -1366,7 +1372,7 @@ def approve_invoice(
         db.flush()
 
         invoice.review_status = "APPROVED"
-        invoice.approved_by = str(data.get("approved_by", "Accountant"))[:150]
+        invoice.approved_by = scope.actor
         invoice.approved_at = datetime.utcnow()
         invoice.approved_vendor_bill_id = bill.id
 

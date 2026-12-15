@@ -138,8 +138,10 @@ def list_bills(
             "due_date": bill.due_date,
             "total_amount": bill.total_amount,
             "paid_amount": bill.total_amount - (bill.tds_amount or Decimal("0")) - balance,
-        "tds_amount": bill.tds_amount,
-        "journal_id": bill.journal_id,
+            "subtotal": bill.subtotal,
+            "tax_amount": bill.tax_amount,
+            "tds_amount": bill.tds_amount,
+            "journal_id": bill.journal_id,
             "outstanding": balance,
             "payment_status": payment_status,
             "due_status": due_status
@@ -202,7 +204,8 @@ def get_bill_details(
                 "payment_date": payment.payment_date,
                 "payment_method": payment.payment_method,
                 "reference": payment.reference,
-                "notes": payment.notes
+                "notes": payment.notes,
+                "journal_id": payment.journal_id
             }
             for payment in payments
         ]

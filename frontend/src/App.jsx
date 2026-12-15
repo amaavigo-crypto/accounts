@@ -36,6 +36,7 @@ import {
   createProforma,
   updateProformaStatus,
   getProformaPdfUrl,
+  getInvoiceFileUrl,
   getARInvoices,
   getARInvoice,
   getARReminders,
@@ -45,6 +46,7 @@ import {
   sendARReminder,
 } from "./services/api";
 import "./App.css";
+import { FinanceNav } from "./finance/FinanceApp";
 
 const initialBillForm = {
   vendor_id: "",
@@ -1195,6 +1197,7 @@ function App() {
             <span className="nav-icon">₹</span><span>Accounts Receivable</span>
           </div>
         </nav>
+        <FinanceNav />
 
         <div className="sidebar-footer">
           <span className="sidebar-footer-dot"></span>
@@ -1809,7 +1812,7 @@ function App() {
                       <tr key={invoice.id}>
                         <td>
                           <a
-                            href={`http://127.0.0.1:8000/api/invoice-processing/${invoice.id}/file?tenant_id=1&company_id=1`}
+                            href={getInvoiceFileUrl(invoice.id)}
                             target="_blank"
                             rel="noreferrer"
                           >

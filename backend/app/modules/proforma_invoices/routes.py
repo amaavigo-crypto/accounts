@@ -13,6 +13,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
+from app.core.deps import Scope, get_scope
 from app.database import get_db
 from app.shared.models import Company
 from app.modules.client_management.models import Client
@@ -274,10 +275,10 @@ def download_proforma_pdf(invoice_id: int, tenant_id: int, company_id: int, db: 
     )
 
 @router.patch("/{invoice_id}/status")
-def update_proforma_status(invoice_id: int, data: ProformaStatusUpdate, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+def update_proforma_status(invoice_id: int, data: ProformaStatusUpdate, tenant_id: int, company_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
     invoice = get_scoped_invoice(db, invoice_id, tenant_id, company_id)
     requested = data.status.strip().upper()
-    actor = data.action_by.strip()
+    actor = scope.actor
     allowed = {
         "DRAFT": {"PENDING_APPROVAL", "CANCELLED"},
         "PENDING_APPROVAL": {"DRAFT", "APPROVED", "REJECTED", "CANCELLED"},
@@ -296,6 +297,9 @@ def update_proforma_status(invoice_id: int, data: ProformaStatusUpdate, tenant_i
         invoice.rejected_at = None
         invoice.rejection_reason = None
     elif requested == "APPROVED":
+        scope.require("APPROVER", "FINANCE_REVIEWER")
+        if invoice.submitted_by and invoice.submitted_by == actor:
+            raise HTTPException(status_code=403, detail="Maker-checker: you cannot approve a proforma you submitted")
         invoice.approved_by = actor
         invoice.approved_at = now
         invoice.rejected_by = None

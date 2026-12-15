@@ -7,6 +7,7 @@ from email.message import EmailMessage
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.deps import Scope, get_scope
 from app.database import get_db
 from app.modules.client_management.models import Client
 from app.modules.accounts_receivable.models import ARInvoice, ARReminderLog
@@ -270,7 +271,8 @@ def approve_ar_reminder(
     reminder_id: int,
     tenant_id: int,
     company_id: int,
-    action_by: str = "Demo User",
+    action_by: str = "",
+    scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db),
 ):
     reminder = db.query(ARReminderLog).filter(
@@ -285,7 +287,7 @@ def approve_ar_reminder(
     if not reminder.recipient_email:
         raise HTTPException(status_code=400, detail="Recipient email is required before approval")
     reminder.status = "APPROVED"
-    reminder.approved_by = action_by.strip() or "Demo User"
+    reminder.approved_by = scope.actor
     reminder.approved_at = datetime.utcnow()
     reminder.rejected_by = None
     reminder.rejected_at = None
@@ -300,7 +302,8 @@ def reject_ar_reminder(
     reminder_id: int,
     tenant_id: int,
     company_id: int,
-    action_by: str = "Demo User",
+    action_by: str = "",
+    scope: Scope = Depends(get_scope),
     reason: str = "",
     db: Session = Depends(get_db),
 ):
@@ -316,7 +319,7 @@ def reject_ar_reminder(
     if not reason.strip():
         raise HTTPException(status_code=400, detail="A rejection reason is required")
     reminder.status = "REJECTED"
-    reminder.rejected_by = action_by.strip() or "Demo User"
+    reminder.rejected_by = scope.actor
     reminder.rejected_at = datetime.utcnow()
     reminder.rejection_reason = reason.strip()
     db.commit()

@@ -4,7 +4,8 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 
 | ID | Module | Status | Where / notes |
 |---|---|---|---|
-| — | Auth, roles, audit, exception register | ✅ | `app/core` |
+| — | Auth, roles, audit, exception register | ✅ | `app/core`; login screen + company switcher in the UI |
+| — | Frontend for new modules | ✅ | `frontend/src/finance`: dashboard, tax invoices, receipts, bills→books, journals, reports, bank rec, compliance, Tally sync, exceptions/audit, setup |
 | FIN-001 / ACC-001 | Company & finance configuration | ✅ | `foundation`: legal/tax fields, GSTIN/PAN/TAN validation, periods, numbering, readiness check |
 | FIN-002 / ACC-002 | Chart of accounts & Tally ledger mapping | ✅ | `foundation/accounts`; system-role mapping; Tally ledger names. Pull from Tally ⬜ |
 | ACC-003 | Service / SAC master | ✅ | `foundation/services` |
@@ -42,4 +43,4 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 - CA sign-off: GST rules, compliance applicability, TDS sections, credit-note time limits.
 - Approval thresholds per company.
 - IRP/GSP provider for e-invoice API.
-- Legacy modules still accept `*_by` names from the request body (proforma, reminders, client approvals). New modules take the actor from the login.
+- Legacy approvals (proforma, reminders, client credit/finance, Tally mapping, AI bill review/approval) now take the actor from the login and enforce maker-checker where it applies.

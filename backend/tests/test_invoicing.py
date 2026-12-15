@@ -119,3 +119,15 @@ def test_credit_note_limits_and_outstanding(env):
     assert D(ar["outstanding_amount"]) == D(106200)
     l = lines_by_code(journal(env, cn["journal_id"]))
     assert l["4000"] == (D(10000), 0) and l["1100"] == (0, D(11800))
+
+
+def test_legacy_proforma_actor_from_login_and_maker_checker(env):
+    pf = env.ok("POST", "appr@x.com", "/api/proforma-invoices/", json={
+        "client_id": env.client_id, "issue_date": str(date.today()),
+        "lines": [{"description": "Advance", "quantity": 1, "unit_price": 1000, "tax_rate": 18}]})
+    patch = lambda who, body: env.c.patch(f"/api/proforma-invoices/{pf['id']}/status",  # noqa: E731
+                                          params={"tenant_id": env.tenant_id, "company_id": env.company_id},
+                                          headers={"Authorization": f"Bearer {env.tokens[who]}"}, json=body)
+    assert patch("appr@x.com", {"status": "PENDING_APPROVAL", "action_by": "Someone Else"}).status_code == 200
+    assert patch("appr@x.com", {"status": "APPROVED"}).status_code == 403
+    assert patch("acct@x.com", {"status": "APPROVED"}).status_code == 403  # no approver role
