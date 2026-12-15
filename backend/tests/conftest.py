@@ -7,6 +7,13 @@ os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ["AUTH_REQUIRED"] = "true"
 
 import pytest  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+
+# Tests drop and recreate every table. Refuse to run against anything that is not a *_test database.
+_db_name = make_url(os.environ["DATABASE_URL"]).database or ""
+if not _db_name.endswith("_test"):
+    raise RuntimeError(f"Refusing to run tests: database '{_db_name}' does not end with _test")
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import models_registry  # noqa: E402,F401

@@ -39,6 +39,20 @@ cd ../frontend && npm install && npm run dev   # VITE_API_URL defaults to http:/
 Then in the app (or API): Settings → load defaults → fill company GST/PAN/state/Tally name →
 CA approves GST rules → add service items → add users and roles.
 
+## Using Neon (managed Postgres)
+
+1. Create a Neon project in a nearby region (Singapore/Mumbai). Turn on point-in-time recovery (paid plan) for real books.
+2. Create two databases: `accounts` and `accounts_test` (or use a Neon branch for tests).
+3. Copy the **direct** connection string (host without `-pooler`) and set it in `backend/.env`:
+   `DATABASE_URL=postgresql+psycopg2://USER:PASSWORD@ep-xxxx.<region>.aws.neon.tech/accounts?sslmode=require`
+4. Run `python -m app.init_db`, then the bootstrap commands as above.
+5. Tests: `DATABASE_URL=<neon url ending in /accounts_test> pytest`. Tests refuse to run unless the DB name ends with `_test`.
+
+Notes: the pooled (`-pooler`) endpoint runs PgBouncer in transaction mode; the journal and outbox code uses row locks and
+multi-statement transactions, so stay on the direct host. The free tier suspends idle computes: the first request after
+idle is slow (pool pre-ping reconnects automatically). The api and scheduler each hold up to `DB_POOL_SIZE + DB_MAX_OVERFLOW`
+connections; keep the total under your plan's limit. Supabase works the same way (direct or session-pooler string, port 5432).
+
 ## Production (GoDaddy VPS)
 
 ```bash
