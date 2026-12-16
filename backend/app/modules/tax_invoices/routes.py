@@ -31,7 +31,7 @@ def ser(inv: TaxInvoice) -> dict:
     fields = ["id", "client_id", "proforma_id", "billing_event_key", "invoice_number", "invoice_date", "due_date",
               "supply_type", "place_of_supply", "client_name", "client_gstin", "currency", "exchange_rate", "po_reference",
               "notes", "taxable_total", "cgst_total", "sgst_total", "igst_total", "grand_total", "grand_total_base",
-              "credited_taxable", "status", "irn_required", "irn", "irn_ack_no", "irn_ack_date", "journal_id",
+              "credited_taxable", "status", "irn_required", "irn", "irn_ack_no", "irn_ack_date", "irn_mode", "journal_id",
               "ar_invoice_id", "created_by", "approved_by", "approved_at", "issued_by", "issued_at", "rejected_reason"]
     out = {f: getattr(inv, f) for f in fields}
     out["lines"] = [{f: getattr(l, f) for f in ["line_no", "service_item_id", "description", "sac", "quantity", "unit_price",
@@ -113,7 +113,7 @@ def record_irn(invoice_id: int, data: IrnIn, scope: Scope = Depends(require_role
         raise HTTPException(status_code=409, detail="IRN already recorded")
     if db.query(TaxInvoice).filter(TaxInvoice.company_id == scope.company_id, TaxInvoice.irn == data.irn).first():
         raise HTTPException(status_code=409, detail="IRN already used on another invoice")
-    inv.irn, inv.irn_ack_no, inv.irn_ack_date, inv.signed_qr = data.irn, data.ack_no, data.ack_date, data.signed_qr
+    inv.irn, inv.irn_ack_no, inv.irn_ack_date, inv.signed_qr, inv.irn_mode = data.irn, data.ack_no, data.ack_date, data.signed_qr, "MANUAL"
     audit(db, scope, "TAX_INVOICE_IRN_RECORDED", "tax_invoice", inv.id, {"irn": data.irn})
     db.commit()
     return ser(inv)

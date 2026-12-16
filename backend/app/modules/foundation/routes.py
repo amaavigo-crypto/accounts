@@ -34,7 +34,7 @@ def _row(obj, fields):
 # ---------------- Company (FIN-001) ----------------
 
 COMPANY_FIELDS = ["id", "tenant_id", "name", "code", "legal_name", "entity_type", "gstin", "pan", "tan",
-                  "cin_llpin", "state_code", "registered_address", "base_currency", "einvoice_applicable",
+                  "cin_llpin", "state_code", "registered_address", "city", "pincode", "base_currency", "einvoice_applicable",
                   "lut_number", "lut_valid_from", "lut_valid_to", "tally_company_name", "is_active"]
 
 

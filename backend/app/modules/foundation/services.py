@@ -48,8 +48,11 @@ def next_number(db: Session, scope: Scope, doc_type: str, d: date) -> str:
         code = (company.code or "CO").upper()
         short = {"TAX_INVOICE": "INV", "CREDIT_NOTE": "CN", "RECEIPT": "RCT", "JOURNAL": "JV",
                  "VENDOR_BILL": "PB", "VENDOR_PAYMENT": "PMT", "DEBIT_NOTE": "DN"}.get(doc_type, doc_type[:3])
+        yy = fy.replace("-", "")[2:]
+        # E-invoice document numbers are limited to 16 characters, so e-invoicing companies get the compact form.
+        prefix = f"{code}{short}{yy}-" if company.einvoice_applicable and doc_type in ("TAX_INVOICE", "CREDIT_NOTE", "DEBIT_NOTE") else f"{code}-{short}-{yy}-"
         series = NumberSeries(tenant_id=scope.tenant_id, company_id=scope.company_id, doc_type=doc_type,
-                              fy_code=fy, prefix=f"{code}-{short}-{fy.replace('-', '')[2:]}-", next_number=1, padding=4)
+                              fy_code=fy, prefix=prefix, next_number=1, padding=4)
         db.add(series)
         db.flush()
         series = db.query(NumberSeries).filter(NumberSeries.id == series.id).with_for_update().one()

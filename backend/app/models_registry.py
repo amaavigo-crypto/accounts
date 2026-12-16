@@ -26,6 +26,14 @@ from app.core import models as core_models
 from app.modules.foundation import models as foundation_models
 from app.modules.ledger import models as ledger_models
 from app.modules.integrations.tally import models as tally_models
+
+# Revenue operations, forex, statutory returns, budgets, e-invoice
+from app.modules.revenue_ops import models as revenue_ops_models
+from app.modules.forex import models as forex_models
+from app.modules.gstr2b import models as gstr2b_models
+from app.modules.tds import models as tds_models
+from app.modules.budgets import models as budget_models
+from app.modules.einvoice import models as einvoice_models
 from app.modules.tax_invoices import models as tax_invoice_models
 from app.modules.receipts import models as receipt_models
 from app.modules.payables_posting import models as payables_posting_models

@@ -54,6 +54,23 @@ def run_daily_reminder_generation():
         db.close()
 
 
+def _run_recurring_billing(db):
+    """Creates DRAFT invoices for recurring plans that are due. Each company is isolated: one failure does not stop the rest."""
+    from datetime import date
+    from app.core.deps import Scope
+    from app.modules.revenue_ops.models import RecurringPlan
+    from app.modules.revenue_ops.routes import run_due_for_company
+    pairs = db.query(RecurringPlan.tenant_id, RecurringPlan.company_id).filter(RecurringPlan.status == "ACTIVE").distinct().all()
+    for tenant_id, company_id in pairs:
+        try:
+            made = run_due_for_company(db, Scope(tenant_id=tenant_id, company_id=company_id, user=None, roles={"ADMIN"}), date.today())
+            db.commit()
+            logger.info("Recurring billing company %s: %s results", company_id, len(made))
+        except Exception:
+            db.rollback()
+            logger.exception("Recurring billing failed for company %s", company_id)
+
+
 def run_daily_finance_jobs():
     """Compliance task generation + reminders, and Tally stale-claim sweep."""
     from app.modules.compliance.models import ComplianceObligation
@@ -68,6 +85,7 @@ def run_daily_finance_jobs():
         reminders = run_reminders(db)
         swept = sweep_stale_claims(db)
         db.commit()
+        _run_recurring_billing(db)
         logger.info("Compliance tasks created %s, reminders %s, stale Tally claims %s", created, reminders, swept)
     except Exception:
         db.rollback()

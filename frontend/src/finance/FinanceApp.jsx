@@ -5,16 +5,24 @@ import { Receipts, TaxInvoices } from "./Sales";
 import { ProformaInvoices } from "./Proforma";
 import { Setup } from "./Setup";
 import { ClientOnboarding } from "./Clients";
+import { RevenueOps } from "./Revenue";
+import { Forex } from "./Forex";
+import { Budgets, Gstr2b, Tds } from "./Statutory";
 
 export const FINANCE_PAGES = [
   { slug: "dashboard", label: "Dashboard", icon: "◫", title: "Finance dashboard", sub: "Books, receivables, sync health", el: Dashboard },
   { slug: "clients", label: "Client Onboarding", icon: "◎", title: "Client onboarding", sub: "KYC, credit, finance approval, Tally mapping → ACTIVE", el: ClientOnboarding },
   { slug: "proforma", label: "Proforma Invoices", icon: "▧", title: "Proforma invoices", sub: "Estimates before billing: pick a service, rate and GST fill in", el: ProformaInvoices },
   { slug: "tax-invoices", label: "Tax Invoices", icon: "₹", title: "GST tax invoices & credit notes", sub: "Draft → approve → issue → books → Tally", el: TaxInvoices },
+  { slug: "contracts", label: "Contracts & Billing", icon: "▤", title: "Contracts, orders & recurring billing", sub: "Milestones and retainers create draft invoices", el: RevenueOps },
   { slug: "receipts", label: "Receipts & Advances", icon: "⇣", title: "Receipts, TDS and advances", sub: "Allocate bank credits to invoices", el: Receipts },
   { slug: "payables-posting", label: "Bills → Books", icon: "⇡", title: "Vendor bill & payment posting", sub: "Input GST, TDS payable, maker-checker", el: PayablesPosting },
+  { slug: "forex", label: "Forex & Remittance", icon: "$", title: "Foreign currency receipts", sub: "Remittances, gain/loss, FIRC, revaluation, LUT", el: Forex },
   { slug: "journals", label: "Journals", icon: "≡", title: "Journals & day book", sub: "Balanced, approved, immutable", el: Journals },
   { slug: "reports", label: "Reports", icon: "▥", title: "Reports & registers", sub: "Trial balance, P&L, balance sheet, GST, TDS", el: Reports },
+  { slug: "gstr2b", label: "GSTR-2B Matching", icon: "⇋", title: "GSTR-2B vs purchase books", sub: "Match supplier-reported invoices; ITC at risk", el: Gstr2b },
+  { slug: "tds", label: "TDS Returns", icon: "%", title: "TDS deposits and Form 26Q", sub: "Deductions, challans, quarterly return", el: Tds },
+  { slug: "budgets", label: "Budgets", icon: "◔", title: "Budgets vs actuals", sub: "Approved budgets, variance and overspend alerts", el: Budgets },
   { slug: "banking", label: "Bank Reconciliation", icon: "⇄", title: "Bank reconciliation", sub: "Import, suggest, confirm", el: Banking },
   { slug: "compliance", label: "Compliance", icon: "⚑", title: "Statutory compliance calendar", sub: "CA-confirmed obligations, evidence to close", el: Compliance },
   { slug: "tally", label: "Tally Sync", icon: "⟳", title: "TallyPrime sync", sub: "Outbox, connectors, read-back verification", el: TallySync },

@@ -129,7 +129,8 @@ def issue(db, scope, inv: TaxInvoice):
     if inv.irn_required == "YES" and not inv.irn:
         raise HTTPException(status_code=422, detail="E-invoice applies: register with IRP and record the IRN before issuing")
     ensure_period_open(db, scope, inv.invoice_date)
-    inv.invoice_number = next_number(db, scope, "TAX_INVOICE", inv.invoice_date)
+    if not inv.invoice_number:          # already reserved when the IRN was generated
+        inv.invoice_number = next_number(db, scope, "TAX_INVOICE", inv.invoice_date)
     receivable = account_by_role(db, scope, "RECEIVABLE")
     party = party_ledger_name(db, scope, "CLIENT", inv.client_id)
     lines = [Line(account_id=receivable.id, debit=inv.grand_total_base, party_type="CLIENT", party_id=inv.client_id,

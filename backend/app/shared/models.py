@@ -27,6 +27,8 @@ class Company(Base):
     cin_llpin = Column(String(30))
     state_code = Column(String(2))                # GST state code, e.g. 27 = Maharashtra
     registered_address = Column(Text)
+    city = Column(String(100))
+    pincode = Column(String(6))
     base_currency = Column(String(3), nullable=False, default="INR")
     einvoice_applicable = Column(Boolean, nullable=False, default=False)
     lut_number = Column(String(60))

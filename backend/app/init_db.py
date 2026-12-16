@@ -26,6 +26,15 @@ with engine.begin() as connection:
         ADD COLUMN IF NOT EXISTS gst_rule_code VARCHAR(40)
     """))
     connection.execute(text("""
+        ALTER TABLE companies
+        ADD COLUMN IF NOT EXISTS city VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(6)
+    """))
+    connection.execute(text("""
+        ALTER TABLE tax_invoices
+        ADD COLUMN IF NOT EXISTS irn_mode VARCHAR(10)
+    """))
+    connection.execute(text("""
         ALTER TABLE service_items
         ADD COLUMN IF NOT EXISTS default_rate NUMERIC(14, 2)
     """))

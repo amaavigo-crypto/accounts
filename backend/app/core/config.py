@@ -26,6 +26,19 @@ class Settings:
     ]
     # Seconds after which a claimed-but-unreported Tally job becomes UNCERTAIN.
     TALLY_CLAIM_TIMEOUT_SECONDS: int = int(os.getenv("TALLY_CLAIM_TIMEOUT_SECONDS", "600"))
+    APP_ENV: str = os.getenv("APP_ENV", "development")
+    # E-invoice (IRP) link: OFF (paste IRN by hand) / MOCK (development only) / LIVE (through your GSP).
+    IRP_MODE: str = os.getenv("IRP_MODE", "OFF").upper()
+    IRP_BASE_URL: str = os.getenv("IRP_BASE_URL", "")
+    IRP_AUTH_PATH: str = os.getenv("IRP_AUTH_PATH", "/auth")
+    IRP_GENERATE_PATH: str = os.getenv("IRP_GENERATE_PATH", "/invoice")
+    IRP_CANCEL_PATH: str = os.getenv("IRP_CANCEL_PATH", "/invoice/cancel")
+    IRP_GETBYDOC_PATH: str = os.getenv("IRP_GETBYDOC_PATH", "/invoice/irnbydocdetails")
+    IRP_CLIENT_ID: str = os.getenv("IRP_CLIENT_ID", "")
+    IRP_CLIENT_SECRET: str = os.getenv("IRP_CLIENT_SECRET", "")
+    IRP_USERNAME: str = os.getenv("IRP_USERNAME", "")
+    IRP_PASSWORD: str = os.getenv("IRP_PASSWORD", "")
+    IRP_TIMEOUT_SECONDS: int = int(os.getenv("IRP_TIMEOUT_SECONDS", "30"))
 
 
 settings = Settings()

@@ -48,6 +48,7 @@ class TaxInvoice(Base):
     irn_ack_no = Column(String(40))
     irn_ack_date = Column(DateTime)
     signed_qr = Column(Text)
+    irn_mode = Column(String(10))                             # MANUAL / IRP / MOCK
     journal_id = Column(Integer, ForeignKey("journal_entries.id"))
     ar_invoice_id = Column(Integer, ForeignKey("ar_invoices.id"))
     created_by = Column(String(150), nullable=False)

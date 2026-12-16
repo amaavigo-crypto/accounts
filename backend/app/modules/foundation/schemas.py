@@ -16,6 +16,8 @@ class CompanyUpdate(BaseModel):
     cin_llpin: Optional[str] = None
     state_code: Optional[str] = Field(default=None, min_length=2, max_length=2)
     registered_address: Optional[str] = None
+    city: Optional[str] = Field(default=None, max_length=100)
+    pincode: Optional[str] = Field(default=None, pattern=r"^\d{6}$")
     einvoice_applicable: Optional[bool] = None
     lut_number: Optional[str] = None
     lut_valid_from: Optional[date] = None

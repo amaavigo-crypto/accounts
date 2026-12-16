@@ -28,12 +28,13 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 | FIN-015 | Employee reimbursements | ⬜ | |
 | FIN-016 | Bank reconciliation | ✅ | CSV import, dedupe, deterministic suggestions, reviewer confirm. Bank API ⬜ |
 | FIN-017 | Tally integration engine | 🟡 | outbox, XML, connector, read-back, reconcile-before-retry; tested against fake Tally only. **Live Tally POC pending** |
-| FIN-018 | GST management | 🟡 | output register (GSTR-1 basis), ITC flags. GSTR-2B import/recon ⬜ |
-| FIN-019 | TDS/TCS | 🟡 | TDS receivable register, TDS payable on bills. Returns/certificates ⬜ |
+| FIN-018 | GST management | 🟡 | output register (GSTR-1 basis), ITC flags. GSTR-2B JSON import + matching to vendor bills (matched / amount mismatch / probable / missing, ITC at risk) ✅; never claims ITC, the CA decides |
+| FIN-019 | TDS/TCS | 🟡 | TDS receivable register, TDS payable on bills, quarterly deduction vs challan summary, 26Q data CSV, FILED status gated on full deposit ✅. The FVU file / TRACES filing and Form 16A ⬜ (done on the government utility) |
 | FIN-020 | Compliance calendar | ✅ | baseline (inactive until CA confirms), tasks, 30/15/7/3/1 reminders, evidence to close |
-| FIN-021/022 | Export compliance & remittance | ⬜ | foreign AR blocked from INR receipts until built |
-| FIN-023 | Forex gain/loss | ⬜ | |
-| FIN-024…028 | Payroll, assets, accruals, budgets, profitability | ⬜ | |
+| FIN-021/022 | Export compliance & remittance | 🟡 | foreign remittance receipts (maker-checker, FIRC tracking, bank charges), LUT validity check ✅. Purpose-code rules / FEMA realisation deadlines ⬜ |
+| FIN-023 | Forex gain/loss | 🟡 | realised gain/loss posted on settlement (final settlement leaves no residue); year-end revaluation is a REPORT only, nothing posted |
+| FIN-024…028 | Payroll, assets, accruals, budgets, profitability | 🟡 | Budgets (approved, vs actual, overspend alerts) ✅; contracts/orders and recurring billing (draft invoices only) ✅. Payroll, fixed assets, accruals, profitability ⬜ |
+| FIN-E | Direct e-invoice (IRP) | 🟡 | payload v1.1, IRN generate/cancel, timeout reconciliation via lookup. **MOCK mode tested; LIVE adapter NOT tested against a real GSP** (needs GSP credentials). Manual IRN entry still works |
 | FIN-029 | Closing & MIS | 🟡 | TB, P&L, BS, ledger, day book, dashboard, period lock. Close checklist ⬜ |
 | FIN-030 | AI finance agent | ⬜ | |
 | FIN-031…040 | Intercompany, loans, cards, subscriptions, media budgets, commissions, doc governance, MSME, fraud, helpdesk | ⬜ | |
@@ -42,5 +43,5 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 - Live TallyPrime POC: version, licence, ledger names, voucher types, bill-wise behaviour.
 - CA sign-off: GST rules, compliance applicability, TDS sections, credit-note time limits.
 - Approval thresholds per company.
-- IRP/GSP provider for e-invoice API.
+- IRP/GSP provider for e-invoice API: choose one, set the IRP_* variables, and test LIVE with a sandbox account before use. Endpoint paths and field names in `provider.py` follow the NIC schema but are unverified against a real GSP.
 - Legacy approvals (proforma, reminders, client credit/finance, Tally mapping, AI bill review/approval) now take the actor from the login and enforce maker-checker where it applies.

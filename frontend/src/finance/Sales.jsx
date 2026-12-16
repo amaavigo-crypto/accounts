@@ -9,6 +9,7 @@ export function TaxInvoices() {
   const list = useLoad(() => get("/api/tax-invoices"));
   const clients = useLoad(() => get("/api/clients/", { status: "ACTIVE" }));
   const act = useAction(() => list.reload());
+  const irp = useLoad(() => get("/api/einvoice/status")).data;
   const [form, setForm] = useState(null);
   const [cn, setCn] = useState(null);
   const on = form?.invoice_date || today();
@@ -124,7 +125,10 @@ export function TaxInvoices() {
             <div className="bill-actions">
               {r.status === "DRAFT" && <><button onClick={() => step(r, "submit")}>Submit</button><button onClick={() => act.run(() => del(`/api/tax-invoices/${r.id}`), "Draft deleted")}>Delete</button></>}
               {r.status === "PENDING_APPROVAL" && hasRole("APPROVER") && <><button onClick={() => step(r, "approve")}>Approve</button><button onClick={() => { const reason = prompt("Reason"); reason && act.run(() => post(`/api/tax-invoices/${r.id}/reject`, { reason }), "Sent back to draft"); }}>Reject</button></>}
-              {r.status === "APPROVED" && r.irn_required === "YES" && !r.irn && <button onClick={() => recordIrn(r)}>Record IRN</button>}
+              {r.status === "APPROVED" && r.irn_required === "YES" && !r.irn && irp?.mode !== "OFF" && irp?.configured && <button onClick={() => act.run(() => post(`/api/einvoice/${r.id}/generate`), irp.mode === "MOCK" ? "IRN generated (MOCK: not registered with the government)" : "IRN generated")}>Generate IRN</button>}
+              {r.status === "APPROVED" && r.irn_required === "YES" && !r.irn && <button onClick={() => recordIrn(r)}>Record IRN by hand</button>}
+              {r.status === "APPROVED" && r.irn && r.irn_mode !== "MANUAL" && hasRole("APPROVER", "FINANCE_REVIEWER") && <button onClick={() => { const remark = prompt("Remark (required by the IRP)"); if (!remark) return; const code = prompt("Reason: 1 duplicate, 2 data entry mistake, 3 order cancelled, 4 other", "2"); code && act.run(() => post(`/api/einvoice/${r.id}/cancel`, { reason_code: code, remark }), "IRN cancelled. The invoice is cancelled too: prepare a new one."); }}>Cancel IRN</button>}
+              {r.irn && r.irn_mode === "MOCK" && <span title="Test IRN only: not registered with the government"><Badge value="MOCK IRN" /></span>}
               {r.status === "APPROVED" && (r.irn_required !== "YES" || r.irn) && <button onClick={() => step(r, "issue")}>Issue</button>}
               {r.status === "ISSUED" && <><a href={fileUrl(`/api/tax-invoices/${r.id}/pdf`)} target="_blank" rel="noreferrer">PDF</a>
                 <button onClick={() => setCn({ inv: r, note_date: today(), reason: "DISCOUNT", taxable_value: "", description: "", idempotency_key: uid("CN") })}>Credit note</button></>}

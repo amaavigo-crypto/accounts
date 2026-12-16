@@ -35,7 +35,7 @@ function CompanySetup() {
     </Field>
   );
   const save = () => {
-    const keys = ["name", "code", "legal_name", "entity_type", "gstin", "pan", "tan", "cin_llpin", "state_code", "registered_address", "einvoice_applicable", "lut_number", "lut_valid_from", "lut_valid_to", "tally_company_name"];
+    const keys = ["name", "code", "legal_name", "entity_type", "gstin", "pan", "tan", "cin_llpin", "state_code", "registered_address", "city", "pincode", "einvoice_applicable", "lut_number", "lut_valid_from", "lut_valid_to", "tally_company_name"];
     act.run(() => patch("/api/foundation/company", Object.fromEntries(keys.map((k) => [k, form[k]]))), "Company saved");
   };
   return (
@@ -49,7 +49,7 @@ function CompanySetup() {
         <Grid cols={3}>
           {f("name", "Display name")}{f("code", "Short code (AMA / PUR)")}{f("legal_name", "Legal name")}
           <Field label="Entity type"><select value={form.entity_type || ""} onChange={(e) => setForm({ ...form, entity_type: e.target.value || null })}><option value="">Select</option><option>LLP</option><option value="PVT_LTD">Pvt Ltd</option><option>OTHER</option></select></Field>
-          {f("gstin", "GSTIN")}{f("state_code", "GST state code (27 = Maharashtra)")}{f("pan", "PAN")}{f("tan", "TAN")}{f("cin_llpin", "CIN / LLPIN")}
+          {f("city", "City (needed for e-invoice)")}{f("pincode", "PIN code (6 digits)")}{f("gstin", "GSTIN")}{f("state_code", "GST state code (27 = Maharashtra)")}{f("pan", "PAN")}{f("tan", "TAN")}{f("cin_llpin", "CIN / LLPIN")}
           {f("registered_address", "Registered address")}{f("tally_company_name", "Exact company name in TallyPrime")}{f("einvoice_applicable", "E-invoicing applies", "bool")}
           {f("lut_number", "LUT ARN")}{f("lut_valid_from", "LUT valid from", "date")}{f("lut_valid_to", "LUT valid to", "date")}
         </Grid>
