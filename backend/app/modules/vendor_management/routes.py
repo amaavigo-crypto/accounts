@@ -45,7 +45,10 @@ def create_vendor(
         name=name,
         email=vendor_data.email,
         phone=vendor_data.phone,
-        gstin=vendor_data.gstin
+        gstin=vendor_data.gstin,
+        pan=vendor_data.pan,
+        state_code=vendor_data.state_code,
+        tally_ledger_name=vendor_data.tally_ledger_name
     )
 
     db.add(vendor)

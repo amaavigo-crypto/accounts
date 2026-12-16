@@ -25,7 +25,7 @@ export default function Login() {
   return (
     <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f4f6fa" }}>
       <form onSubmit={submit} className="form-card" style={{ width: 360, display: "grid", gap: 12 }}>
-        <h2 style={{ margin: 0 }}>Amaavigo Finance</h2>
+        <h2 style={{ margin: 0 }}>Finance</h2>
         <p style={{ margin: 0, color: "#667085", fontSize: 13 }}>Sign in to continue</p>
         {error && <div className="error-message">{error}</div>}
         <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />

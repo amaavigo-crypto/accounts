@@ -23,6 +23,7 @@ class CompanyUpdate(BaseModel):
     lut_valid_from: Optional[date] = None
     lut_valid_to: Optional[date] = None
     tally_company_name: Optional[str] = None
+    solo_approval: Optional[bool] = None
 
 
 class PeriodCreate(BaseModel):

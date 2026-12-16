@@ -1,5 +1,20 @@
 # Implementation status vs process document (v1.0 FIN-001…040, V3 blueprint)
 
+## Where each module is in the new menu
+
+| Menu | Pages | Old screens they replace |
+|---|---|---|
+| Home (`/`, `/problems`) | To-do list for the logged-in person, money summary, exceptions | Finance Dashboard, Exceptions |
+| Sales | Invoices + credit notes + e-invoice, Owed to you + reminders, Money received + advances, Clients + onboarding, Proforma, Contracts and repeat billing, Foreign payments | Tax Invoices, Accounts Receivable, Receipts, Client Management, Client Onboarding, Proforma, Contracts & Billing, Forex |
+| Purchases | Bills (details, booking, payment on one page), Upload, Vendors | Accounts Payable, Bills → Books, Vendor Management |
+| Bank | Statement import and matching | Bank Reconciliation |
+| Tax | Due dates, GST credit check, TDS | Compliance, GSTR-2B, TDS Returns |
+| Reports | Reports, Budgets, Journals | Reports, Budgets, Journals |
+| Settings | Company setup, Tally, Activity log, Old screens | Setup, Tally Sync, Audit |
+
+New pages: `frontend/src/app`. Menu and role visibility: `frontend/src/app/menu.js`. Plain words for system codes: `frontend/src/app/words.js`.
+Old screens still work at their old addresses, linked from Settings → Old screens.
+
 Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 
 | ID | Module | Status | Where / notes |

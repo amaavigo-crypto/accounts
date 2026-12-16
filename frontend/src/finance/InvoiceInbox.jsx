@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, authFetch, fileUrl, hasRole, scopeQuery } from "../services/session";
 import { get, post } from "./api";
+import { ask, askReason } from "../app/ask";
 import { inr } from "./ui";
 
 const BASE = "/api/invoice-processing";
@@ -172,8 +173,9 @@ function Review({ docId, vendors, reloadVendors, onClose, onSaved, onNext }) {
   };
 
   const createVendor = async () => {
-    const name = prompt("New vendor name", fieldVal(doc, "vendor_name") || "");
-    if (!name) return;
+    const x = await ask({ title: "Add this vendor", ok: "Add vendor", fields: [{ name: "name", label: "Vendor name", required: true, value: fieldVal(doc, "vendor_name") || "" }] });
+    if (!x) return;
+    const name = x.name;
     setBusy(true);
     try {
       const r = await post("/api/vendors/", { name, gstin: fieldVal(doc, "vendor_gstin") || null });
@@ -201,7 +203,7 @@ function Review({ docId, vendors, reloadVendors, onClose, onSaved, onNext }) {
   };
 
   const discard = async () => {
-    const reason = prompt("Why discard this invoice? (e.g. duplicate, not ours, not an invoice)");
+    const reason = await askReason("Why discard this file?", "Discard");
     if (!reason) return;
     try { await post(`${BASE}/${doc.id}/discard`, { reason }); onSaved(null); onNext(doc.id); } catch (e) { setMsg({ ok: "", err: e.message }); }
   };
@@ -307,7 +309,7 @@ function Review({ docId, vendors, reloadVendors, onClose, onSaved, onNext }) {
                 <button type="button" disabled={busy} onClick={discard}>Discard</button>
               </div>
             )}
-            {doc.review_status === "BILL_CREATED" && <div className="success-message">Vendor bill #{doc.vendor_bill_id} created. Post it to the books from Bills → Books.</div>}
+            {doc.review_status === "BILL_CREATED" && <div className="success-message">Bill created. <a href={`/purchases/bills/${doc.vendor_bill_id}`}>Open the bill</a> to send it for approval.</div>}
             {doc.review_status === "DISCARDED" && <p className="muted">Discarded: {doc.discard_reason}</p>}
             <p className="muted" style={{ fontSize: 11 }}>
               Read by fixed rules and OCR, no AI. Saving creates the vendor bill; posting it to the books still needs a second person's approval.

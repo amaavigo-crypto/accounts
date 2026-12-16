@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.audit import audit
 from app.core.deps import Scope, get_scope, require_roles
 from app.database import get_db
-from app.modules.foundation.services import get_company
+from app.modules.foundation.services import approval_problem, get_company
 from app.modules.revenue_ops.services import release_milestones
 from app.modules.tax_invoices import pdf, services
 from app.modules.tax_invoices.models import CreditNote, TaxInvoice
@@ -49,7 +49,7 @@ def ser_cn(n: CreditNote) -> dict:
 
 @router.post("", status_code=201)
 def create(data: TaxInvoiceCreate, scope: Scope = Depends(require_roles(*PREPARERS)), db: Session = Depends(get_db)):
-    inv = services.build_draft(db, scope, data)
+    inv = services.build_draft(db, scope, data, allow_inactive_client=True)
     db.commit()
     return ser(_get(db, scope, inv.id))
 
@@ -66,6 +66,16 @@ def list_invoices(status: Optional[str] = None, client_id: Optional[int] = None,
 
 @router.get("/{invoice_id}")
 def get_one(invoice_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    inv = _get(db, scope, invoice_id)
+    problem = approval_problem(db, scope, "TAX_INVOICE", inv.grand_total_base, inv.created_by)
+    return {**ser(inv), "approval": {"can_approve": problem is None, "reason": problem, "own": inv.created_by == scope.actor}}
+
+
+@router.put("/{invoice_id}")
+def edit_draft(invoice_id: int, data: TaxInvoiceCreate, scope: Scope = Depends(require_roles(*PREPARERS)), db: Session = Depends(get_db)):
+    inv = _get(db, scope, invoice_id, lock=True)
+    services.update_draft(db, scope, inv, data)
+    db.commit()
     return ser(_get(db, scope, invoice_id))
 
 

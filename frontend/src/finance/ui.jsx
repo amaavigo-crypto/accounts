@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
+import { niceDate, word } from "../app/words";
+
+const show = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) ? niceDate(v) : v ?? "-");
 
 export const inr = (v, cur = "INR") =>
   v === null || v === undefined || v === "" ? "-" :
   `${cur === "INR" ? "₹" : cur + " "}${Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const today = () => new Date().toISOString().slice(0, 10);
+// Local date: toISOString() would give yesterday before 5:30 am in India.
+export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 export const uid = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 const tone = (s = "") => {
   s = String(s).toUpperCase();
-  if (["APPROVED", "ISSUED", "VERIFIED", "MATCHED", "CLOSED", "PAID", "POSTED", "RESOLVED", "FILED"].includes(s)) return "paid";
+  if (["APPROVED", "ISSUED", "VERIFIED", "MATCHED", "CLOSED", "PAID", "POSTED", "RESOLVED", "FILED", "ACTIVE", "COMPLETED"].includes(s)) return "paid";
   if (["REJECTED", "FAILED", "CRITICAL", "REVIEW", "OVERDUE", "UNCERTAIN", "CANCELLED", "HIGH"].includes(s)) return "overdue";
   return "pending";
 };
-export const Badge = ({ value }) => <span className={`status-badge ${tone(value)}`}>{value ?? "-"}</span>;
+export const Badge = ({ value }) => <span className={`status-badge ${tone(value)}`}>{word(value)}</span>;
 
 export function useLoad(fn, deps = []) {
   const [data, setData] = useState(null);
@@ -58,17 +62,17 @@ export const Msg = ({ msg, error }) => (
 
 export function Table({ columns, rows, empty = "Nothing here yet", rowKey = "id" }) {
   return (
-    <table>
-      <thead><tr>{columns.map((c) => <th key={c.label}>{c.label}</th>)}</tr></thead>
+    <div className="table-scroll"><table>
+      <thead><tr>{columns.map((c) => <th key={c.label} style={c.right ? { textAlign: "right" } : undefined}>{c.label}</th>)}</tr></thead>
       <tbody>
         {(!rows || rows.length === 0) && <tr><td colSpan={columns.length} style={{ color: "#667085" }}>{empty}</td></tr>}
         {rows?.map((r, i) => (
           <tr key={r[rowKey] ?? i}>
-            {columns.map((c) => <td key={c.label} style={c.right ? { textAlign: "right" } : undefined}>{c.render ? c.render(r) : r[c.key] ?? "-"}</td>)}
+            {columns.map((c) => <td key={c.label} style={c.right ? { textAlign: "right" } : undefined}>{c.render ? c.render(r) : show(r[c.key])}</td>)}
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   );
 }
 
@@ -100,11 +104,11 @@ export const Stat = ({ label, value, sub }) => (
   </div>
 );
 
-export function Tabs({ tabs, value, onChange }) {
+export function Tabs({ tabs, value, onChange, names = {} }) {
   return (
-    <div className="bill-filters" style={{ marginBottom: 16 }}>
+    <div className="bill-filters nx-tabs2">
       {tabs.map((t) => (
-        <button key={t} type="button" onClick={() => onChange(t)} style={value === t ? undefined : { background: "#fff", color: "#344054", border: "1px solid #d0d5dd" }}>{t}</button>
+        <button key={t} type="button" aria-pressed={value === t} className={value === t ? "tab on" : "tab"} onClick={() => onChange(t)}>{names[t] || t}</button>
       ))}
     </div>
   );

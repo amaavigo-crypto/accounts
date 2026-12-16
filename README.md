@@ -89,6 +89,14 @@ advances, balanced journals and reports, period lock, company isolation, AP post
 outbox verify / mismatch / uncertain / reject, connector against a fake Tally, bank reconciliation,
 compliance evidence.
 
+## Solo approval
+
+A second person must approve every entry. A company with only one approver can switch on *Solo approval* (Settings → Company setup, ADMIN only).
+It works only while nobody else could approve, is written to the audit log as SELF_APPROVED, and is listed per month for the CA in
+Settings → Activity log → Self-approved. Tax rules always need a CA who did not create them.
+
+After pulling this version run `python -m app.init_db` (adds `companies.solo_approval`).
+
 ## Roles
 
 ADMIN, SALES, ACCOUNTS (preparer), FINANCE_REVIEWER, APPROVER, CA, AUDITOR (read-only).

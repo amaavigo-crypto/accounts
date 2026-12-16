@@ -1,7 +1,11 @@
 import { Fragment, useState } from "react";
 import { get, post } from "./api";
+import { askReason } from "../app/ask";
+import { niceDate, word } from "../app/words";
 import { Badge, Card, Field, Grid, Msg, Stat, Table, Tabs, inr, today, uid, useAction, useLoad } from "./ui";
 import { hasRole } from "../services/session";
+
+const AGE = { not_due: "Not due", "1_30": "1–30 days late", "31_60": "31–60", "61_90": "61–90", "90_plus": "Over 90" };
 
 export function Dashboard() {
   const d = useLoad(() => get("/api/reports/dashboard"));
@@ -22,7 +26,7 @@ export function Dashboard() {
         <Stat label="Output GST balance" value={inr(x.output_gst_balance)} sub={`TDS receivable ${inr(x.tds_receivable)}`} />
       </div>
       <Card title="Receivables ageing (INR)">
-        <Table rowKey="b" rows={[inrAge].map((a) => ({ b: 1, ...a }))} columns={["not_due", "1_30", "31_60", "61_90", "90_plus"].map((k) => ({ label: k.replace("_", "–").replace("plus", "+"), right: true, render: (r) => inr(r[k]) }))} />
+        <Table rowKey="b" rows={[inrAge].map((a) => ({ b: 1, ...a }))} columns={Object.keys(AGE).map((k) => ({ label: AGE[k], right: true, render: (r) => inr(r[k]) }))} />
       </Card>
       <Card title="Tally sync & exceptions">
         <p>Sync: {Object.entries(x.tally_sync || {}).map(([k, v]) => <span key={k} style={{ marginRight: 12 }}><Badge value={k} /> {v}</span>)}{!Object.keys(x.tally_sync || {}).length && "nothing queued"}</p>
@@ -73,22 +77,22 @@ export function Journals() {
           </div>
         </section>
       )}
-      <Card title="Journals (day book)" actions={hasRole("ACCOUNTS", "FINANCE_REVIEWER") && !form && <button onClick={() => setForm({ entry_date: today(), voucher_type: "Journal", narration: "", idempotency_key: uid("JV"), lines: [line(), line()] })}>+ Manual journal</button>}>
-        <table>
+      <Card title="Journals (day book)" actions={hasRole("ACCOUNTS", "FINANCE_REVIEWER") && !form && <button className="primary" onClick={() => setForm({ entry_date: today(), voucher_type: "Journal", narration: "", idempotency_key: uid("JV"), lines: [line(), line()] })}>+ Manual journal</button>}>
+        <div className="table-scroll"><table>
           <thead><tr><th>No.</th><th>Date</th><th>Type</th><th>Source</th><th>Reference</th><th>Narration</th><th style={{ textAlign: "right" }}>Amount</th><th>Status</th><th>Tally</th><th></th></tr></thead>
           <tbody>
             {list.data?.map((j) => (
               <Fragment key={j.id}>
                 <tr onClick={() => setOpen(open === j.id ? null : j.id)} style={{ cursor: "pointer" }}>
-                  <td>{j.entry_number || `#${j.id}`}</td><td>{j.entry_date}</td><td>{j.voucher_type}</td><td>{j.source_type}</td>
+                  <td>{j.entry_number || `#${j.id}`}</td><td>{niceDate(j.entry_date)}</td><td>{j.voucher_type}</td><td>{word(j.source_type)}</td>
                   <td>{j.source_reference || "-"}</td><td>{j.narration}</td><td style={{ textAlign: "right" }}>{inr(j.total_amount)}</td>
                   <td><Badge value={j.status} /></td><td><Badge value={j.sync_status} /></td>
                   <td onClick={(e) => e.stopPropagation()}>
                     {j.status === "PENDING_APPROVAL" && hasRole("APPROVER") && <div className="bill-actions">
                       <button onClick={() => act.run(() => post(`/api/ledger/journals/${j.id}/approve`), "Approved")}>Approve</button>
-                      <button onClick={() => { const reason = prompt("Reason"); reason && act.run(() => post(`/api/ledger/journals/${j.id}/reject`, { reason }), "Rejected"); }}>Reject</button></div>}
+                      <button onClick={async () => { const reason = await askReason("Send this journal back?"); reason && act.run(() => post(`/api/ledger/journals/${j.id}/reject`, { reason }), "Rejected"); }}>Reject</button></div>}
                     {j.status === "APPROVED" && !j.reversed_by_id && !j.reversal_of_id && ["MANUAL", "OPENING", "VENDOR_BILL", "VENDOR_PAYMENT", "ADVANCE_APPLICATION"].includes(j.source_type) && hasRole("APPROVER", "FINANCE_REVIEWER") &&
-                      <button onClick={() => { const reason = prompt("Reversal reason"); reason && act.run(() => post(`/api/ledger/journals/${j.id}/reverse`, { reversal_date: today(), reason }), "Reversed"); }}>Reverse</button>}
+                      <button onClick={async () => { const reason = await askReason("Reverse this entry?", "Reverse"); reason && act.run(() => post(`/api/ledger/journals/${j.id}/reverse`, { reversal_date: today(), reason }), "Reversed"); }}>Reverse</button>}
                   </td>
                 </tr>
                 {open === j.id && j.lines.map((l) => (
@@ -100,7 +104,7 @@ export function Journals() {
               </Fragment>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </Card>
     </>
   );
@@ -120,6 +124,7 @@ export function Reports() {
     return Promise.resolve(null);
   }, [tab, asOf, from]);
   const d = r.data;
+  const clients = useLoad(() => get("/api/clients/"));
   const lines = (rows) => <Table rowKey="code" rows={rows} columns={[{ label: "Code", key: "code" }, { label: "Account", key: "name" }, { label: "Amount", right: true, render: (x) => inr(x.amount) }]} />;
   return (
     <>
@@ -132,7 +137,7 @@ export function Reports() {
       {d && tab === "Trial balance" && (
         <Card title={`Trial balance — ${d.balanced ? "balanced" : "NOT BALANCED"}`}>
           <Table rowKey="code" rows={[...d.rows, { code: "", name: "Total", debit: d.total_debit, credit: d.total_credit }]} columns={[
-            { label: "Code", key: "code" }, { label: "Account", key: "name" }, { label: "Type", key: "type" },
+            { label: "Code", key: "code" }, { label: "Account", key: "name" }, { label: "Type", render: (x) => word(x.type) },
             { label: "Debit", right: true, render: (x) => inr(x.debit) }, { label: "Credit", right: true, render: (x) => inr(x.credit) }]} />
         </Card>
       )}
@@ -153,12 +158,12 @@ export function Reports() {
       {d && tab === "Receivables ageing" && (
         <Card title="By client">
           <Table rowKey="client_id" rows={d.clients} columns={[{ label: "Client", key: "client_name" }, { label: "Cur", key: "currency" },
-            ...["not_due", "1_30", "31_60", "61_90", "90_plus"].map((k) => ({ label: k, right: true, render: (x) => inr(x[k], x.currency) }))]} />
+            ...["not_due", "1_30", "31_60", "61_90", "90_plus"].map((k) => ({ label: AGE[k], right: true, render: (x) => inr(x[k], x.currency) }))]} />
         </Card>
       )}
       {d && tab === "GST output register" && (
         <Card title={`Summary (INR): taxable ${inr(d.summary_inr.taxable)} · CGST ${inr(d.summary_inr.cgst)} · SGST ${inr(d.summary_inr.sgst)} · IGST ${inr(d.summary_inr.igst)}`}>
-          <Table rowKey="number" rows={d.rows} columns={[{ label: "Type", key: "doc_type" }, { label: "Section", key: "section" }, { label: "No.", key: "number" },
+          <Table rowKey="number" rows={d.rows} columns={[{ label: "Type", render: (x) => word(x.doc_type) }, { label: "Section", key: "section" }, { label: "No.", key: "number" },
             { label: "Date", key: "date" }, { label: "Client", key: "client" }, { label: "GSTIN", key: "gstin" }, { label: "POS", key: "place_of_supply" },
             { label: "Taxable", right: true, render: (x) => inr(x.taxable, x.currency) }, { label: "CGST", right: true, render: (x) => inr(x.cgst, x.currency) },
             { label: "SGST", right: true, render: (x) => inr(x.sgst, x.currency) }, { label: "IGST", right: true, render: (x) => inr(x.igst, x.currency) }]} />
@@ -168,7 +173,7 @@ export function Reports() {
       {d && tab === "TDS receivable" && (
         <Card title="TDS deducted by clients">
           <Table rowKey="receipt_number" rows={d} columns={[{ label: "Receipt", key: "receipt_number" }, { label: "Date", key: "receipt_date" },
-            { label: "Client", key: "client_id" }, { label: "Section", key: "tds_section" }, { label: "UTR", key: "bank_reference" }, { label: "TDS", right: true, render: (x) => inr(x.tds_amount) }]} />
+            { label: "Client", render: (x) => clients.data?.find((c) => c.id === x.client_id)?.legal_name || x.client_id }, { label: "Section", key: "tds_section" }, { label: "UTR", key: "bank_reference" }, { label: "TDS", right: true, render: (x) => inr(x.tds_amount) }]} />
         </Card>
       )}
     </>

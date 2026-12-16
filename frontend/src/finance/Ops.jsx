@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { call, get, patch, post } from "./api";
-import { Badge, Card, Field, Grid, Msg, Table, Tabs, inr, useAction, useLoad } from "./ui";
+import { ask } from "../app/ask";
+import { actionWord, niceDate, niceTime, word } from "../app/words";
+import { Badge, Card, Field, Grid, Msg, Table, Tabs, inr, today, useAction, useLoad } from "./ui";
 import { hasRole } from "../services/session";
 
 export function PayablesPosting() {
@@ -16,8 +18,9 @@ export function PayablesPosting() {
     const detail = await get(`/api/payables/bills/${bill.id}`);
     const pays = (detail.payments || []).filter((p) => !p.journal_id);
     if (!pays.length) return act.setMsg({ ok: "", err: "No unposted payments on this bill" });
-    const bank = prompt(`Bank account id (${banks.map((b) => `${b.id}=${b.name}`).join(", ")})`);
-    if (!bank) return;
+    const r = await ask({ title: "Paid from which bank account?", ok: "Send for approval", fields: [{ name: "bank", label: "Bank account", type: "select", required: true, value: banks[0]?.id, options: banks.map((b) => ({ value: b.id, label: b.name })) }] });
+    if (!r) return;
+    const bank = r.bank;
     for (const p of pays) await act.run(() => post(`/api/payables-posting/payments/${p.id}`, { bank_account_id: Number(bank) }), "Payment posting sent for approval");
   };
   return (
@@ -74,44 +77,91 @@ export function Banking() {
   const accounts = useLoad(() => get("/api/foundation/accounts"));
   const banks = (accounts.data || []).filter((a) => a.is_bank);
   const [bank, setBank] = useState("");
+  const [tab, setTab] = useState("To do");
   const bankId = bank || banks[0]?.id;
   const lines = useLoad(() => (bankId ? get("/api/banking/lines", { bank_account_id: bankId }) : Promise.resolve([])), [bankId]);
   const summary = useLoad(() => (bankId ? get("/api/banking/reconciliation-summary", { bank_account_id: bankId }) : Promise.resolve(null)), [bankId]);
   const act = useAction(async () => { await lines.reload(); await summary.reload(); });
-  const upload = (file) => act.run(() => {
+  const canPrepare = hasRole("ACCOUNTS", "FINANCE_REVIEWER");
+  const canConfirm = hasRole("FINANCE_REVIEWER", "APPROVER");
+  const suggest = () => post("/api/banking/reconcile/auto", undefined, { bank_account_id: bankId });
+  const upload = (file) => act.run(async () => {
     const f = new FormData();
     f.append("bank_account_id", bankId);
     f.append("file", file);
-    return call("POST", "/api/banking/statements/import", undefined, { form: f });
-  }, "Statement imported");
+    const r = await call("POST", "/api/banking/statements/import", undefined, { form: f });
+    await suggest();
+    return r;
+  }, "Statement added and matches suggested");
+
+  const book = summary.data?.book_items_not_in_statement || [];
+  const entry = (id) => book.find((b) => b.journal_line_id === id);
+  const all = lines.data || [];
+  const suggested = all.filter((l) => l.status === "SUGGESTED");
+  const todo = all.filter((l) => l.status !== "MATCHED");
+  const amountOf = (l) => Number(l.deposit) || Number(l.withdrawal);
+  const taken = new Set(suggested.map((l) => l.journal_line_id));
+
+  const find = async (l) => {
+    const same = book.filter((b) => !taken.has(b.journal_line_id) && Number(Number(l.deposit) ? b.debit : b.credit) === amountOf(l));
+    if (!same.length) return act.setMsg({ ok: "", err: `No entry of ${inr(amountOf(l))} is waiting in your books. Record the ${Number(l.deposit) ? "money received" : "payment"} first. If the bank took charges, record those too.` });
+    const r = await ask({ title: "Which entry is this?", text: `${l.description || "Bank line"}, ${inr(amountOf(l))}`, ok: "Match", fields: [
+      { name: "id", label: "Entry in your books", type: "select", required: true, value: same.length === 1 ? same[0].journal_line_id : "", options: same.map((b) => ({ value: b.journal_line_id, label: `${niceDate(b.date)}, ${b.reference || "no reference"}` })) }] });
+    r && act.run(() => post(`/api/banking/lines/${l.id}/match`, { journal_line_id: Number(r.id) }), "Match suggested. A reviewer confirms it.");
+  };
+  const confirmAll = () => act.run(async () => { for (const l of suggested) await post(`/api/banking/lines/${l.id}/confirm`); }, "All matches confirmed");
+
+  if (accounts.data && !banks.length) return <Card title="Bank"><p>Add a bank account first, in Settings, Company setup, Chart of accounts.</p></Card>;
   return (
     <>
       <Msg msg={act.msg} error={lines.error} />
-      <Grid cols={4}>
-        <Field label="Bank account"><select value={bankId || ""} onChange={(e) => setBank(e.target.value)}>{banks.map((b) => <option key={b.id} value={b.id}>{b.code} {b.name}</option>)}</select></Field>
-        <Field label="Import CSV (date, description, reference, withdrawal, deposit, balance)"><input type="file" accept=".csv" onChange={(e) => e.target.files[0] && upload(e.target.files[0])} /></Field>
-        <Field label=" "><button onClick={() => act.run(() => post("/api/banking/reconcile/auto", undefined, { bank_account_id: bankId }), "Suggestions ready — review and confirm")}>Auto-suggest matches</button></Field>
-      </Grid>
-      {summary.data && <p>Book balance <strong>{inr(summary.data.book_balance)}</strong> · statement balance <strong>{inr(summary.data.statement_balance)}</strong> · {summary.data.statement_items_not_in_books.length} bank lines not in books · {summary.data.book_items_not_in_statement.length} book entries not in statement</p>}
-      <Card title="Statement lines">
-        <Table rows={lines.data} columns={[
-          { label: "Date", key: "txn_date" }, { label: "Description", key: "description" }, { label: "Ref", key: "reference" },
-          { label: "Withdrawal", right: true, render: (r) => (Number(r.withdrawal) ? inr(r.withdrawal) : "") },
-          { label: "Deposit", right: true, render: (r) => (Number(r.deposit) ? inr(r.deposit) : "") },
-          { label: "Status", render: (r) => <><Badge value={r.status} /> {r.match_method}</> },
-          { label: "", render: (r) => (
-            <div className="bill-actions">
-              {r.status === "UNMATCHED" && hasRole("ACCOUNTS", "FINANCE_REVIEWER") && <button onClick={() => { const id = prompt("Journal line ID to match (see book items below)"); id && act.run(() => post(`/api/banking/lines/${r.id}/match`, { journal_line_id: Number(id) }), "Suggested"); }}>Match…</button>}
-              {r.status === "SUGGESTED" && hasRole("FINANCE_REVIEWER", "APPROVER") && <button onClick={() => act.run(() => post(`/api/banking/lines/${r.id}/confirm`), "Matched")}>Confirm</button>}
-              {r.status !== "UNMATCHED" && hasRole("FINANCE_REVIEWER", "APPROVER") && <button onClick={() => act.run(() => post(`/api/banking/lines/${r.id}/unmatch`), "Unmatched")}>Unmatch</button>}
-            </div>) },
-        ]} />
-      </Card>
-      <Card title="Book entries not yet in a statement">
-        <Table rowKey="journal_line_id" rows={summary.data?.book_items_not_in_statement} columns={[
-          { label: "Journal line ID", key: "journal_line_id" }, { label: "Date", key: "date" }, { label: "Ref", key: "reference" },
-          { label: "Receipt (Dr)", right: true, render: (r) => (Number(r.debit) ? inr(r.debit) : "") }, { label: "Payment (Cr)", right: true, render: (r) => (Number(r.credit) ? inr(r.credit) : "") }]} />
-      </Card>
+      <div className="nx-row">
+        {banks.length > 1 && <label className="nx-field">Bank account<select value={bankId || ""} onChange={(e) => setBank(e.target.value)}>{banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+        {canPrepare && <label className="button-like primary">Upload bank statement (CSV)<input type="file" accept=".csv" disabled={act.busy} onChange={(e) => { e.target.files[0] && upload(e.target.files[0]); e.target.value = ""; }} /></label>}
+        {canPrepare && todo.some((l) => l.status === "UNMATCHED") && <button type="button" disabled={act.busy} onClick={() => act.run(suggest, "Looked for matches")}>Look for matches</button>}
+        {canConfirm && suggested.length > 1 && <button type="button" disabled={act.busy} onClick={confirmAll}>Confirm all {suggested.length}</button>}
+      </div>
+      <p className="nx-muted">The CSV needs these columns: date, description, reference, withdrawal, deposit, balance.</p>
+      {summary.data && (
+        <div className="nx-figures">
+          <div><span>In your books</span><strong>{inr(summary.data.book_balance)}</strong></div>
+          <div><span>On the statement</span><strong>{summary.data.statement_balance == null ? "No balance yet" : inr(summary.data.statement_balance)}</strong></div>
+          <div><span>Still to match</span><strong>{todo.length}</strong></div>
+        </div>
+      )}
+      <Tabs tabs={["To do", "Matched", "In books, not on statement"]} value={tab} onChange={setTab} />
+      {tab === "To do" && (
+        <section className="table-card nx-match">
+          {!todo.length && <p>{all.length ? "Everything is matched." : "Upload a bank statement to begin."}</p>}
+          {todo.map((l) => {
+            const b = entry(l.journal_line_id);
+            return (
+              <div key={l.id} className="nx-match-row">
+                <div><strong>{l.description || l.reference || "Bank line"}</strong><span>{niceDate(l.txn_date)}{l.reference ? `, ${l.reference}` : ""}</span></div>
+                <div className="nx-amount">{Number(l.deposit) ? "+ " : "− "}{inr(amountOf(l))}</div>
+                <div>{l.status === "SUGGESTED" ? <><strong>{b?.reference || "Entry in your books"}</strong><span>{b ? niceDate(b.date) : ""}, {l.match_method === "REFERENCE" ? "reference matches" : l.match_method === "MANUAL" ? "chosen by hand" : "amount and date match"}</span></> : <span>No match yet</span>}</div>
+                <div className="bill-actions">
+                  {l.status === "UNMATCHED" && canPrepare && <button type="button" onClick={() => find(l)}>Find match</button>}
+                  {l.status === "SUGGESTED" && canConfirm && <><button type="button" className="primary" disabled={act.busy} onClick={() => act.run(() => post(`/api/banking/lines/${l.id}/confirm`), "Matched")}>Confirm</button><button type="button" onClick={() => act.run(() => post(`/api/banking/lines/${l.id}/unmatch`), "Match removed")}>Not this</button></>}
+                </div>
+              </div>);
+          })}
+        </section>
+      )}
+      {tab === "Matched" && (
+        <Card title="Matched lines">
+          <Table rows={all.filter((l) => l.status === "MATCHED")} columns={[
+            { label: "Date", render: (r) => niceDate(r.txn_date) }, { label: "Description", key: "description" }, { label: "Reference", key: "reference" },
+            { label: "Amount", right: true, render: (r) => `${Number(r.deposit) ? "+ " : "− "}${inr(amountOf(r))}` }, { label: "Confirmed by", key: "matched_by" },
+            { label: "", render: (r) => canConfirm && <button type="button" onClick={() => act.run(() => post(`/api/banking/lines/${r.id}/unmatch`), "Match removed")}>Undo</button> }]} />
+        </Card>
+      )}
+      {tab === "In books, not on statement" && (
+        <Card title="In your books, not on a statement yet">
+          <Table rowKey="journal_line_id" rows={book} columns={[{ label: "Date", render: (r) => niceDate(r.date) }, { label: "Reference", key: "reference" },
+            { label: "Money in", right: true, render: (r) => (Number(r.debit) ? inr(r.debit) : "") }, { label: "Money out", right: true, render: (r) => (Number(r.credit) ? inr(r.credit) : "") }]} />
+        </Card>
+      )}
     </>
   );
 }
@@ -121,10 +171,12 @@ export function Compliance() {
   const obligations = useLoad(() => get("/api/compliance/obligations"));
   const tasks = useLoad(() => get("/api/compliance/tasks", tab === "Upcoming" ? { upcoming_days: 45 } : {}), [tab]);
   const act = useAction(async () => { await obligations.reload(); await tasks.reload(); });
-  const update = (t) => {
-    const filing = prompt("Filing reference (ARN/SRN/ack)", t.filing_reference || "");
-    const pay = t.requires_payment ? prompt("Payment reference (challan/CIN)", t.payment_reference || "") : null;
-    act.run(() => patch(`/api/compliance/tasks/${t.id}`, { filing_reference: filing || null, payment_reference: pay || null, status: "CLOSED" }), "Closed with evidence");
+  const update = async (t) => {
+    const r = await ask({ title: `Mark ${t.obligation_name} as done`, text: "Keep the proof with it, so anyone can check later.", ok: "Mark as done", fields: [
+      { name: "filing", label: "Filing number (ARN, SRN or acknowledgement)", value: t.filing_reference || "", required: !t.requires_payment },
+      ...(t.requires_payment ? [{ name: "pay", label: "Payment number (challan or CIN)", value: t.payment_reference || "", required: true }] : [])] });
+    if (!r) return;
+    act.run(() => patch(`/api/compliance/tasks/${t.id}`, { filing_reference: r.filing || null, payment_reference: r.pay || null, status: "CLOSED" }), "Marked as done");
   };
   return (
     <>
@@ -134,10 +186,10 @@ export function Compliance() {
         <Card title="Compliance tasks" actions={<button onClick={() => act.run(() => post("/api/compliance/tasks/generate"), "Tasks generated")}>Generate next 3 months</button>}>
           <Table rows={tasks.data} columns={[
             { label: "Obligation", key: "obligation_name" }, { label: "Period", key: "period_label" }, { label: "Due", key: "due_date" },
-            { label: "Days", render: (r) => (r.status === "CLOSED" ? "" : r.days_left) }, { label: "Owner", key: "owner_role" },
+            { label: "Days", render: (r) => (r.status === "CLOSED" ? "" : r.days_left) }, { label: "Who", render: (r) => word(r.owner_role) },
             { label: "Status", render: (r) => <Badge value={r.days_left < 0 && r.status !== "CLOSED" ? "OVERDUE" : r.status} /> },
             { label: "Evidence", render: (r) => [r.filing_reference, r.payment_reference].filter(Boolean).join(" / ") || "-" },
-            { label: "", render: (r) => r.status !== "CLOSED" && <button onClick={() => update(r)}>Close with evidence</button> },
+            { label: "", render: (r) => r.status !== "CLOSED" && <button onClick={() => update(r)}>Mark as done</button> },
           ]} />
         </Card>
       )}
@@ -164,7 +216,7 @@ export function TallySync() {
     <>
       <Msg msg={act.msg} error={out.error} />
       {token && <div className="success-message">Connector token (shown once — paste into connector.ini): <code style={{ userSelect: "all" }}>{token}</code></div>}
-      <Card title="Connectors (Windows PC running TallyPrime)" actions={hasRole("ADMIN") && <button onClick={() => { const name = prompt("Connector name"); name && act.run(async () => setToken((await post("/api/integrations/tally/connectors", { name })).token), "Connector created"); }}>+ Connector</button>}>
+      <Card title="Connectors (Windows PC running TallyPrime)" actions={hasRole("ADMIN") && <button onClick={async () => { const r = await ask({ title: "Connect a Tally computer", ok: "Create", fields: [{ name: "name", label: "Name for this computer", required: true, min: 2 }] }); r && act.run(async () => setToken((await post("/api/integrations/tally/connectors", { name: r.name })).token), "Connection created"); }}>+ Connector</button>}>
         <Table rows={conns.data} columns={[{ label: "Name", key: "name" }, { label: "Active", render: (r) => <Badge value={r.is_active ? "APPROVED" : "REJECTED"} /> },
           { label: "Last seen", key: "last_seen_at" }, { label: "Tally version", key: "tally_version" },
           { label: "", render: (r) => r.is_active && hasRole("ADMIN") && <button onClick={() => act.run(() => post(`/api/integrations/tally/connectors/${r.id}/revoke`), "Revoked")}>Revoke</button> }]} />
@@ -181,26 +233,42 @@ export function TallySync() {
   );
 }
 
-export function Governance() {
-  const [tab, setTab] = useState("Open exceptions");
+function SelfApproved() {
+  const [month, setMonth] = useState(today().slice(0, 7));
+  const list = useLoad(() => get("/api/governance/self-approved", { month }), [month]);
+  return (
+    <Card title="Approved by the person who made them" actions={<input type="month" aria-label="Month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />}>
+      <Msg error={list.error} />
+      <p className="nx-muted">Only happens when solo approval is on. Give this list to your CA every month.</p>
+      <Table rows={list.data} empty="None this month" columns={[{ label: "When", render: (r) => niceTime(r.created_at) }, { label: "Who", key: "actor" }, { label: "What", render: (r) => word(r.details?.type) },
+        { label: "Amount or name", render: (r) => (r.details?.amount ? inr(r.details.amount) : r.details?.contract || r.details?.budget || r.details?.proforma || "-") }]} />
+    </Card>
+  );
+}
+
+export function Governance({ only }) {
+  const [tab, setTab] = useState(only === "activity" ? "Audit log" : "Open exceptions");
   const exc = useLoad(() => get("/api/governance/exceptions", { status: tab === "Open exceptions" ? "OPEN" : "ALL" }), [tab]);
   const audit = useLoad(() => (tab === "Audit log" && hasRole("AUDITOR", "FINANCE_REVIEWER", "APPROVER", "CA") ? get("/api/governance/audit", { limit: 300 }) : Promise.resolve([])), [tab]);
   const act = useAction(() => exc.reload());
   return (
     <>
       <Msg msg={act.msg} error={exc.error || audit.error} />
-      <Tabs tabs={["Open exceptions", "All exceptions", "Audit log"]} value={tab} onChange={setTab} />
-      {tab !== "Audit log" && (
+      {!only && <Tabs tabs={["Open exceptions", "All exceptions", "Audit log"]} value={tab} onChange={setTab} />}
+      {only === "problems" && <Tabs tabs={["Open exceptions", "All exceptions"]} value={tab} onChange={setTab} names={{ "Open exceptions": "To fix", "All exceptions": "All" }} />}
+      {only === "activity" && <Tabs tabs={["Audit log", "Self-approved"]} value={tab} onChange={setTab} names={{ "Audit log": "Everything" }} />}
+      {tab === "Self-approved" && <SelfApproved />}
+      {tab.includes("exceptions") && (
         <Card title="Finance exceptions">
-          <Table rows={exc.data} columns={[{ label: "When", render: (r) => new Date(r.created_at).toLocaleString("en-IN") }, { label: "Severity", render: (r) => <Badge value={r.severity} /> },
-            { label: "Code", key: "code" }, { label: "Message", key: "message" }, { label: "Owner", key: "owner_role" }, { label: "Status", render: (r) => <Badge value={r.status} /> },
-            { label: "", render: (r) => r.status === "OPEN" && <button onClick={() => { const note = prompt("Resolution note"); note && act.run(() => post(`/api/governance/exceptions/${r.id}/resolve`, { status: "RESOLVED", note }), "Resolved"); }}>Resolve</button> }]} />
+          <Table rows={exc.data} columns={[{ label: "When", render: (r) => niceTime(r.created_at) }, { label: "Severity", render: (r) => <Badge value={r.severity} /> },
+            { label: "Code", key: "code" }, { label: "Message", key: "message" }, { label: "Who", render: (r) => word(r.owner_role) }, { label: "Status", render: (r) => <Badge value={r.status} /> },
+            { label: "", render: (r) => r.status === "OPEN" && <button onClick={async () => { const x = await ask({ title: "How was this fixed?", text: r.message, ok: "Mark as fixed", fields: [{ name: "note", label: "Note", type: "textarea", required: true }] }); x && act.run(() => post(`/api/governance/exceptions/${r.id}/resolve`, { status: "RESOLVED", note: x.note }), "Marked as fixed"); }}>Mark as fixed</button> }]} />
         </Card>
       )}
       {tab === "Audit log" && (
         <Card title="Audit log (append-only)">
-          <Table rows={audit.data} columns={[{ label: "When", render: (r) => new Date(r.created_at).toLocaleString("en-IN") }, { label: "Who", key: "actor" },
-            { label: "Action", key: "action" }, { label: "Entity", render: (r) => `${r.entity_type} ${r.entity_id ?? ""}` },
+          <Table rows={audit.data} columns={[{ label: "When", render: (r) => niceTime(r.created_at) }, { label: "Who", key: "actor" },
+            { label: "Action", render: (r) => actionWord(r.action) }, { label: "Entity", render: (r) => `${word(r.entity_type.toUpperCase())} ${r.entity_id ?? ""}` },
             { label: "Details", render: (r) => <code style={{ fontSize: 10 }}>{JSON.stringify(r.details).slice(0, 160)}</code> }]} />
         </Card>
       )}

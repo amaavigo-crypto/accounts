@@ -13,7 +13,7 @@ from app.core.money import ZERO, money
 from app.database import get_db
 from app.modules.budgets.models import Budget, BudgetLine
 from app.modules.foundation.models import Account
-from app.modules.foundation.services import now
+from app.modules.foundation.services import check_maker, now
 from app.modules.ledger.reports import _balances
 
 router = APIRouter(prefix="/api/budgets", tags=["Budgets"])
@@ -103,8 +103,7 @@ def approve(bid: int, scope: Scope = Depends(require_roles("APPROVER", "FINANCE_
     b = _get(db, scope, bid, lock=True)
     if b.status != "DRAFT":
         raise HTTPException(status_code=409, detail=f"Budget is {b.status}")
-    if b.created_by == scope.actor:
-        raise HTTPException(status_code=403, detail="Maker-checker: you cannot approve a budget you created")
+    check_maker(db, scope, b.created_by, "BUDGET", "Maker-checker: you cannot approve a budget you created", {"budget": b.name})
     for old in db.query(Budget).filter(Budget.company_id == scope.company_id, Budget.fy_code == b.fy_code, Budget.status == "APPROVED"):
         old.status = "SUPERSEDED"
     b.status, b.approved_by, b.approved_at = "APPROVED", scope.actor, now()

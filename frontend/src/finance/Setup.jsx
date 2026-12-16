@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
 import { del, get, patch, post, put } from "./api";
+import { ask } from "../app/ask";
+import { word } from "../app/words";
 import { Badge, Card, Field, Grid, Msg, Table, Tabs, useAction, useLoad } from "./ui";
 import { hasRole } from "../services/session";
 
+const dayBefore = (d) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+const MISSING = { "company.code": "Short code for invoice numbers", "company.legal_name": "Legal name", "company.entity_type": "Type of company", "company.gstin": "GSTIN", "company.pan": "PAN",
+  "company.state_code": "GST state code", "company.tally_company_name": "Company name in Tally", bank_account: "A bank account, in Chart of accounts", financial_period: "A financial year, in Periods",
+  "approved_tax_rules (CA sign-off)": "GST rates approved by your CA, in Tax rules", service_items: "At least one service you sell, in Services" };
+const plainMissing = (list) => {
+  const roles = list.filter((m) => m.startsWith("account_role."));
+  return [...(roles.length ? ["Standard accounts. Use the button above to create them"] : []), ...list.filter((m) => !m.startsWith("account_role.")).map((m) => MISSING[m] || m.replace(/^tally_ledger_name on (\d+) account\(s\)$/, "$1 accounts not linked to Tally, in Chart of accounts"))];
+};
 const ROLES = ["ADMIN", "SALES", "ACCOUNTS", "FINANCE_REVIEWER", "APPROVER", "CA", "AUDITOR"];
 
 export function Setup() {
@@ -41,11 +51,11 @@ function CompanySetup() {
   return (
     <>
       <Msg msg={act.msg} />
-      <Card title={ready.data?.ready ? "Ready to transact" : "Setup checklist"} actions={hasRole("ADMIN") && <button onClick={() => act.run(() => post("/api/foundation/setup-defaults"), "Defaults created: chart of accounts, current FY, DRAFT GST rules")}>Create defaults</button>}>
-        {ready.data?.missing?.length ? <ul>{ready.data.missing.map((m) => <li key={m}>{m}</li>)}</ul> : <p>All set.</p>}
+      <Card title={ready.data?.ready ? "Ready to transact" : "Setup checklist"} actions={hasRole("ADMIN") && <button onClick={() => act.run(() => post("/api/foundation/setup-defaults"), "Defaults created: chart of accounts, current FY, DRAFT GST rules")}>Create the standard accounts</button>}>
+        {ready.data?.missing?.length ? <ul>{plainMissing(ready.data.missing).map((m) => <li key={m}>{m}</li>)}</ul> : <p>All set.</p>}
       </Card>
       <section className="form-card">
-        <h3>Company (FIN-001)</h3>
+        <h3>Company details</h3>
         <Grid cols={3}>
           {f("name", "Display name")}{f("code", "Short code (AMA / PUR)")}{f("legal_name", "Legal name")}
           <Field label="Entity type"><select value={form.entity_type || ""} onChange={(e) => setForm({ ...form, entity_type: e.target.value || null })}><option value="">Select</option><option>LLP</option><option value="PVT_LTD">Pvt Ltd</option><option>OTHER</option></select></Field>
@@ -53,7 +63,12 @@ function CompanySetup() {
           {f("registered_address", "Registered address")}{f("tally_company_name", "Exact company name in TallyPrime")}{f("einvoice_applicable", "E-invoicing applies", "bool")}
           {f("lut_number", "LUT ARN")}{f("lut_valid_from", "LUT valid from", "date")}{f("lut_valid_to", "LUT valid to", "date")}
         </Grid>
-        {hasRole("ADMIN") && <button onClick={save} disabled={act.busy}>Save</button>}
+        {hasRole("ADMIN") && <button className="primary" onClick={save} disabled={act.busy}>Save</button>}
+      </section>
+      <section className="form-card">
+        <h3>Solo approval</h3>
+        <p>Normally a second person approves every entry. If only one person here can approve, switch this on so they can approve their own entries. Each one is marked as self-approved, for your CA to review. It stops working by itself when a second approver joins.</p>
+        <label className="nx-check"><input type="checkbox" checked={!!company.data.solo_approval} disabled={!hasRole("ADMIN") || act.busy} onChange={(e) => act.run(() => patch("/api/foundation/company", { solo_approval: e.target.checked }), "Saved")} /><span>Let the only approver approve their own entries</span></label>
       </section>
     </>
   );
@@ -81,11 +96,11 @@ function Accounts() {
         </section>
       )}
       <Card title="Chart of accounts">
-        <Table rows={list.data} columns={[{ label: "Code", key: "code" }, { label: "Name", key: "name" }, { label: "Type", key: "account_type" }, { label: "Group", key: "group_name" },
+        <Table rows={list.data} columns={[{ label: "Code", key: "code" }, { label: "Name", key: "name" }, { label: "Type", render: (r) => word(r.account_type) }, { label: "Group", key: "group_name" },
           { label: "System role", key: "system_role" }, { label: "Bank", render: (r) => (r.is_bank ? "Yes" : "") },
           { label: "Tally ledger", render: (r) => r.tally_ledger_name || <Badge value="UNMAPPED" /> },
           { label: "", render: (r) => can && <div className="bill-actions">
-            <button onClick={() => { const v = prompt("Exact Tally ledger name", r.tally_ledger_name || r.name); v !== null && act.run(() => patch(`/api/foundation/accounts/${r.id}`, { tally_ledger_name: v || null }), "Mapping saved"); }}>Map</button>
+            <button onClick={async () => { const x = await ask({ title: `Link ${r.name} to Tally`, fields: [{ name: "v", label: "Ledger name, exactly as in Tally", value: r.tally_ledger_name || r.name }] }); x && act.run(() => patch(`/api/foundation/accounts/${r.id}`, { tally_ledger_name: x.v || null }), "Link saved"); }}>Link to Tally</button>
             {!r.system_role && <button onClick={() => act.run(() => patch(`/api/foundation/accounts/${r.id}`, { is_active: !r.is_active }), "Updated")}>{r.is_active ? "Deactivate" : "Activate"}</button>}
           </div> }]} />
       </Card>
@@ -119,7 +134,7 @@ function TaxRules() {
           { label: "To", key: "effective_to" }, { label: "v", key: "version" }, { label: "Status", render: (r) => <Badge value={r.status} /> }, { label: "Approved by", key: "approved_by" },
           { label: "", render: (r) => hasRole("CA") && <div className="bill-actions">
             {r.status === "DRAFT" && <button onClick={() => act.run(() => post(`/api/foundation/tax-rules/${r.id}/approve`), "Approved")}>Approve</button>}
-            {r.status === "APPROVED" && !r.effective_to && <button onClick={() => { const d = prompt("Last day this rule applies (YYYY-MM-DD)"); d && act.run(() => post(`/api/foundation/tax-rules/${r.id}/retire?effective_to=${d}`), "Retired"); }}>Retire</button>}
+            {r.status === "APPROVED" && !r.effective_to && <button onClick={async () => { const x = await ask({ title: `Stop using ${r.code}`, fields: [{ name: "d", label: "Last day it applies", type: "date", required: true }] }); x && act.run(() => post(`/api/foundation/tax-rules/${r.id}/retire?effective_to=${x.d}`), "Saved"); }}>Retire</button>}
           </div> }]} />
       </Card>
     </>
@@ -151,7 +166,7 @@ function Services() {
       <Card title="Services (SAC + GST + revenue ledger)">
         <Table rows={list.data} columns={[{ label: "Code", key: "code" }, { label: "Name", key: "name" }, { label: "SAC", key: "sac" }, { label: "GST rule", key: "gst_rule_code" }, { label: "Standard rate", right: true, render: (r) => (r.default_rate != null ? Number(r.default_rate).toLocaleString("en-IN") : "-") },
           { label: "Revenue account", render: (r) => accounts.data?.find((a) => a.id === r.revenue_account_id)?.name }, { label: "Active", render: (r) => (r.is_active ? "Yes" : "No") },
-          ...(hasRole("ADMIN", "FINANCE_REVIEWER") ? [{ label: "", render: (r) => <button onClick={() => { const v = prompt(`Standard rate for ${r.code} (blank to clear)`, r.default_rate ?? ""); v !== null && act.run(() => patch(`/api/foundation/services/${r.id}`, { default_rate: v === "" ? null : v }), "Rate saved"); }}>Set rate</button> }] : [])]} />
+          ...(hasRole("ADMIN", "FINANCE_REVIEWER") ? [{ label: "", render: (r) => <button onClick={async () => { const x = await ask({ title: `Usual price for ${r.name}`, fields: [{ name: "v", label: "Price before GST", type: "number", value: r.default_rate ?? "", hint: "Leave empty to remove it" }] }); x && act.run(() => patch(`/api/foundation/services/${r.id}`, { default_rate: x.v === "" ? null : x.v }), "Price saved"); }}>Set rate</button> }] : [])]} />
       </Card>
     </>
   );
@@ -176,7 +191,7 @@ function ApprovalRules() {
         </section>
       )}
       <Card title="Approval matrix">
-        <Table rows={list.data} columns={[{ label: "Transaction", key: "txn_type" }, { label: "Role", key: "role" }, { label: "Up to", render: (r) => r.max_amount ?? "Unlimited" },
+        <Table rows={list.data} columns={[{ label: "Transaction", render: (r) => word(r.txn_type) }, { label: "Role", render: (r) => word(r.role) }, { label: "Up to", render: (r) => r.max_amount ?? "Unlimited" },
           { label: "", render: (r) => hasRole("ADMIN") && <button onClick={() => act.run(() => del(`/api/foundation/approval-rules/${r.id}`), "Removed")}>Remove</button> }]} />
       </Card>
     </>
@@ -189,12 +204,12 @@ function Periods() {
   return (
     <>
       <Msg msg={act.msg} error={list.error} />
-      <Card title="Financial years & period locks" actions={hasRole("ADMIN") && <button onClick={() => { const y = prompt("Start year (2027 = FY 2027-28)"); y && act.run(() => post("/api/foundation/periods", { start_year: Number(y) }), "Year added"); }}>+ Financial year</button>}>
+      <Card title="Financial years & period locks" actions={hasRole("ADMIN") && <button onClick={async () => { const n = new Date().getFullYear(); const x = await ask({ title: "Add a financial year", ok: "Add", fields: [{ name: "y", label: "Year", type: "select", required: true, options: [n - 2, n - 1, n, n + 1].map((y) => ({ value: y, label: `April ${y} to March ${y + 1}` })) }] }); x && act.run(() => post("/api/foundation/periods", { start_year: Number(x.y) }), "Year added"); }}>+ Financial year</button>}>
         <Table rows={list.data} columns={[{ label: "FY", key: "fy_code" }, { label: "From", key: "start_date" }, { label: "To", key: "end_date" },
           { label: "Locked until", key: "locked_until" }, { label: "Status", render: (r) => <Badge value={r.status} /> }, { label: "By", key: "locked_by" },
           { label: "", render: (r) => <div className="bill-actions">
-            {hasRole("FINANCE_REVIEWER", "APPROVER") && <button onClick={() => { const d = prompt("Lock all entries up to (YYYY-MM-DD)"); d && act.run(() => post(`/api/foundation/periods/${r.id}/lock`, { locked_until: d }), "Locked"); }}>Lock</button>}
-            {hasRole("ADMIN") && r.locked_until && <button onClick={() => { const d = prompt("New lock date (earlier) or blank to fully reopen", ""); d !== null && act.run(() => post(`/api/foundation/periods/${r.id}/unlock`, { locked_until: d || r.start_date }), "Unlocked"); }}>Unlock</button>}
+            {hasRole("FINANCE_REVIEWER", "APPROVER") && <button onClick={async () => { const x = await ask({ title: "Lock past entries", text: "Nothing dated on or before this day can be added or changed.", ok: "Lock", fields: [{ name: "d", label: "Lock up to", type: "date", required: true }] }); x && act.run(() => post(`/api/foundation/periods/${r.id}/lock`, { locked_until: x.d }), "Locked"); }}>Lock</button>}
+            {hasRole("ADMIN") && r.locked_until && <button onClick={async () => { const x = await ask({ title: "Reopen past entries", ok: "Reopen", fields: [{ name: "d", label: "Keep locked up to", type: "date", hint: "Leave empty to reopen the whole year" }] }); x && act.run(() => post(`/api/foundation/periods/${r.id}/unlock`, { locked_until: x.d || dayBefore(r.start_date) }), "Reopened"); }}>Unlock</button>}
           </div> }]} />
       </Card>
     </>
@@ -216,15 +231,15 @@ function Users() {
           <Field label="Full name"><input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
           <Field label="Temporary password (min 10)"><input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
         </Grid>
-        <div className="bill-filters" style={{ marginBottom: 12 }}>{ROLES.map((r) => <label key={r} style={{ fontSize: 12 }}><input type="checkbox" checked={form.roles.includes(r)} onChange={() => setForm({ ...form, roles: toggle(form.roles, r) })} /> {r}</label>)}</div>
+        <div className="bill-filters" style={{ marginBottom: 12 }}>{ROLES.map((r) => <label key={r} style={{ fontSize: 12 }}><input type="checkbox" checked={form.roles.includes(r)} onChange={() => setForm({ ...form, roles: toggle(form.roles, r) })} /> {word(r)}</label>)}</div>
         <button onClick={() => act.run(() => post("/api/auth/users", form), "User added to this company")}>Add user</button>
         <p style={{ fontSize: 12, color: "#667085" }}>Existing users (same email) just get roles in this company.</p>
       </section>
       <Card title="Users with access to this company">
-        <Table rows={list.data} columns={[{ label: "Email", key: "email" }, { label: "Name", key: "full_name" }, { label: "Roles", render: (r) => r.roles.join(", ") },
+        <Table rows={list.data} columns={[{ label: "Email", key: "email" }, { label: "Name", key: "full_name" }, { label: "Roles", render: (r) => r.roles.map(word).join(", ") },
           { label: "Active", render: (r) => (r.is_active ? "Yes" : "No") },
           { label: "", render: (r) => <div className="bill-actions">
-            <button onClick={() => { const v = prompt(`Roles (comma separated): ${ROLES.join(", ")}`, r.roles.join(",")); v !== null && act.run(() => put(`/api/auth/users/${r.id}/roles`, { roles: v.split(",").map((s) => s.trim()).filter(Boolean) }), "Roles saved"); }}>Roles</button>
+            <button onClick={async () => { const x = await ask({ title: `What can ${r.full_name} do?`, fields: [{ name: "roles", label: "Roles", type: "checks", value: r.roles, options: ROLES.map((v) => ({ value: v, label: word(v) })) }] }); x && act.run(() => put(`/api/auth/users/${r.id}/roles`, { roles: x.roles }), "Roles saved"); }}>Roles</button>
             {r.is_active && <button onClick={() => act.run(() => post(`/api/auth/users/${r.id}/deactivate`), "Deactivated")}>Deactivate</button>}
           </div> }]} />
       </Card>

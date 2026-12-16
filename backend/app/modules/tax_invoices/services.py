@@ -19,22 +19,47 @@ from app.modules.tax_invoices.gst import decide_supply, split_tax
 from app.modules.tax_invoices.models import CreditNote, TaxInvoice, TaxInvoiceLine
 
 
-def _client(db: Session, scope: Scope, client_id: int) -> Client:
+def _client(db: Session, scope: Scope, client_id: int, must_be_active: bool = True) -> Client:
     c = db.query(Client).filter(Client.id == client_id, Client.company_id == scope.company_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Client not found in this company")
-    if c.status != "ACTIVE":
+    if must_be_active and c.status != "ACTIVE":
         raise HTTPException(status_code=422, detail="Client is not ACTIVE (complete KYC, finance approval and Tally mapping)")
     return c
 
 
-def build_draft(db: Session, scope: Scope, data) -> TaxInvoice:
+def build_draft(db: Session, scope: Scope, data, allow_inactive_client: bool = False) -> TaxInvoice:
+    """allow_inactive_client: a person may prepare a draft while the client is still being set up. submit() checks again."""
     existing = db.query(TaxInvoice).filter(TaxInvoice.company_id == scope.company_id,
                                            TaxInvoice.billing_event_key == data.billing_event_key).first()
     if existing:
         return existing  # same billing event -> same invoice
+    inv = TaxInvoice(tenant_id=scope.tenant_id, company_id=scope.company_id, billing_event_key=data.billing_event_key,
+                     proforma_id=data.proforma_id, status="DRAFT", created_by=scope.actor)
+    _fill(db, scope, inv, data, allow_inactive_client)
+    db.add(inv)
+    db.flush()
+    audit(db, scope, "TAX_INVOICE_DRAFTED", "tax_invoice", inv.id, {"total": inv.grand_total, "supply": inv.supply_type})
+    return inv
+
+
+def update_draft(db: Session, scope: Scope, inv: TaxInvoice, data) -> TaxInvoice:
+    """Replaces the contents of a draft. Whoever edits becomes the maker, so they cannot approve their own change."""
+    if inv.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Only drafts can be edited")
+    before = {"total": str(inv.grand_total), "created_by": inv.created_by}
+    inv.lines.clear()
+    db.flush()
+    _fill(db, scope, inv, data, allow_inactive_client=True)
+    inv.created_by, inv.rejected_reason = scope.actor, None
+    db.flush()
+    audit(db, scope, "TAX_INVOICE_EDITED", "tax_invoice", inv.id, {"before": before, "total": inv.grand_total})
+    return inv
+
+
+def _fill(db: Session, scope: Scope, inv: TaxInvoice, data, allow_inactive_client: bool):
     company = get_company(db, scope)
-    client = _client(db, scope, data.client_id)
+    client = _client(db, scope, data.client_id, must_be_active=not allow_inactive_client)
     decision = decide_supply(company, client, data.invoice_date)
     currency = data.currency.upper()
     rate = Decimal("1") if currency == "INR" else data.exchange_rate
@@ -43,17 +68,16 @@ def build_draft(db: Session, scope: Scope, data) -> TaxInvoice:
     terms = client.credit_terms.payment_terms_days if client.credit_terms else 30
     b2b = bool(client.tax_profile and client.tax_profile.gstin)
     irn_required = bool(company.einvoice_applicable) and (b2b or decision.supply_type.startswith("EXPORT"))
-    inv = TaxInvoice(
-        tenant_id=scope.tenant_id, company_id=scope.company_id, client_id=client.id,
-        proforma_id=data.proforma_id, billing_event_key=data.billing_event_key,
+    for field, value in dict(
+        client_id=client.id,
         invoice_date=data.invoice_date, due_date=data.due_date or data.invoice_date + timedelta(days=terms),
         supply_type=decision.supply_type, place_of_supply=decision.place_of_supply,
         client_name=client.legal_name, client_gstin=client.tax_profile.gstin if client.tax_profile else None,
         billing_address=client.billing_profile.billing_address if client.billing_profile else None,
         currency=currency, exchange_rate=rate, po_reference=data.po_reference, notes=data.notes,
-        status="DRAFT", created_by=scope.actor,
         irn_required="YES" if irn_required else "NO",
-    )
+    ).items():
+        setattr(inv, field, value)
     if inv.due_date < inv.invoice_date:
         raise HTTPException(status_code=422, detail="Due date before invoice date")
     totals = dict(taxable=ZERO, cgst=ZERO, sgst=ZERO, igst=ZERO)
@@ -79,10 +103,6 @@ def build_draft(db: Session, scope: Scope, data) -> TaxInvoice:
     inv.taxable_total, inv.cgst_total, inv.sgst_total, inv.igst_total = totals["taxable"], totals["cgst"], totals["sgst"], totals["igst"]
     inv.grand_total = sum(totals.values(), ZERO)
     inv.grand_total_base = _base_total(inv)
-    db.add(inv)
-    db.flush()
-    audit(db, scope, "TAX_INVOICE_DRAFTED", "tax_invoice", inv.id, {"total": inv.grand_total, "supply": inv.supply_type})
-    return inv
 
 
 def _to_base(inv, amount) -> Decimal:
@@ -101,6 +121,7 @@ def _base_total(inv) -> Decimal:
 def submit(db, scope, inv: TaxInvoice):
     if inv.status != "DRAFT":
         raise HTTPException(status_code=409, detail=f"Invoice is {inv.status}")
+    _client(db, scope, inv.client_id)
     inv.status, inv.submitted_at = "PENDING_APPROVAL", now()
     audit(db, scope, "TAX_INVOICE_SUBMITTED", "tax_invoice", inv.id)
 

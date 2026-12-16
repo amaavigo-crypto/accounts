@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from typing import Optional
 
@@ -10,7 +11,10 @@ from app.core.deps import Scope, get_scope, require_roles
 from app.core.money import ZERO, money
 from app.database import get_db
 from app.modules.accounts_payable.models import VendorBill, VendorPayment
-from app.modules.foundation.services import account_by_role, check_approval, ensure_period_open, now, scoped_account
+from app.modules.foundation.services import (
+    account_by_role, approval_problem, check_approval, ensure_period_open, get_company, now, scoped_account,
+)
+from app.modules.invoice_processing.models import InvoiceDocument
 from app.modules.ledger.services import Line, build_journal
 from app.modules.parties import party_ledger_name
 from app.modules.payables_posting.models import BillPostingRequest
@@ -100,6 +104,125 @@ def request_payment_posting(payment_id: int, data: PaymentPostIn, scope: Scope =
     audit(db, scope, "PAYMENT_POSTING_REQUESTED", "vendor_payment", pay.id, ser(req))
     db.commit()
     return ser(req)
+
+
+class PayIn(BaseModel):
+    amount: Decimal = Field(gt=0)
+    payment_date: date
+    bank_account_id: int
+    payment_method: str = "Bank Transfer"
+    reference: Optional[str] = Field(default=None, max_length=100)
+    notes: Optional[str] = None
+
+
+def _bill(db, scope, bill_id, lock=False) -> VendorBill:
+    q = db.query(VendorBill).filter(VendorBill.id == bill_id, VendorBill.company_id == scope.company_id)
+    bill = (q.with_for_update() if lock else q).first()
+    if not bill:
+        raise HTTPException(status_code=404, detail="Vendor bill not found")
+    return bill
+
+
+def _suggestion(db, scope, bill: VendorBill, doc: InvoiceDocument | None) -> dict:
+    """Pre-fills the booking form from fixed rules: GST split, and the account and TDS used on this vendor's last booked bill.
+    Only a suggestion: the preparer checks it and a second person approves it."""
+    tax = money(bill.tax_amount)
+    out = {"expense_account_id": None, "cost_centre": None, "cgst": ZERO, "sgst": ZERO, "igst": ZERO, "gst_source": None,
+           "tds_amount": ZERO, "tds_section": None, "tds_rate": None, "from_bill": None}
+    read = (doc.reviewed_data or {}) if doc else {}
+    parts = [money(read.get(k) or 0) for k in ("cgst_amount", "sgst_amount", "igst_amount")]
+    vendor = bill.vendor
+    state = vendor.state_code or ((vendor.gstin or "")[:2] if (vendor.gstin or "")[:2].isdigit() else None)
+    home = get_company(db, scope).state_code
+    if not tax:
+        out["gst_source"] = "NO_TAX"
+    elif sum(parts, ZERO) == tax:
+        out.update(cgst=parts[0], sgst=parts[1], igst=parts[2], gst_source="BILL")
+    elif state and home and state != home:
+        out.update(igst=tax, gst_source="STATE")
+    elif state and home and money(tax / 2) * 2 == tax:
+        out.update(cgst=money(tax / 2), sgst=money(tax / 2), gst_source="STATE")
+    last = db.query(BillPostingRequest, VendorBill).join(VendorBill, VendorBill.id == BillPostingRequest.vendor_bill_id).filter(
+        BillPostingRequest.company_id == scope.company_id, BillPostingRequest.kind == "BILL", BillPostingRequest.status == "POSTED",
+        VendorBill.vendor_id == bill.vendor_id, VendorBill.id != bill.id).order_by(BillPostingRequest.id.desc()).first()
+    if last:
+        req, old = last
+        out.update(expense_account_id=req.expense_account_id, cost_centre=req.cost_centre, from_bill=old.bill_number)
+        if req.tds_amount and old.subtotal:
+            rate = Decimal(req.tds_amount) / Decimal(old.subtotal)
+            out.update(tds_amount=money(Decimal(bill.subtotal) * rate), tds_section=req.tds_section,
+                       tds_rate=(rate * 100).quantize(Decimal("0.01")))
+    return out
+
+
+@router.get("/bills/{bill_id}/workflow")
+def bill_workflow(bill_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Everything the bill page needs beyond the bill itself: suggested booking, approval requests, the uploaded file."""
+    bill = _bill(db, scope, bill_id)
+    doc = db.query(InvoiceDocument).filter(InvoiceDocument.company_id == scope.company_id,
+                                           InvoiceDocument.approved_vendor_bill_id == bill.id).first()
+    reqs = []
+    for r in db.query(BillPostingRequest).filter(BillPostingRequest.company_id == scope.company_id,
+                                                 BillPostingRequest.vendor_bill_id == bill.id).order_by(BillPostingRequest.id.desc()):
+        row = ser(r)
+        if r.kind == "PAYMENT":
+            pay = db.get(VendorPayment, r.vendor_payment_id) if r.vendor_payment_id else None
+            amount, txn = (pay.amount if pay else ZERO), "VENDOR_PAYMENT"
+        else:
+            amount, txn = bill.total_amount, "VENDOR_BILL"
+        problem = approval_problem(db, scope, txn, amount, r.created_by) if r.status == "PENDING_APPROVAL" else None
+        reqs.append({**row, "amount": amount, "can_approve": r.status == "PENDING_APPROVAL" and problem is None, "reason": problem,
+                     "own": r.created_by == scope.actor})
+    return {"suggestion": _suggestion(db, scope, bill, doc), "requests": reqs,
+            "document": {"id": doc.id, "filename": doc.original_filename, "pages": doc.page_count} if doc else None}
+
+
+@router.post("/bills/{bill_id}/pay", status_code=201)
+def pay_bill(bill_id: int, data: PayIn, scope: Scope = Depends(require_roles("ACCOUNTS", "FINANCE_REVIEWER")), db: Session = Depends(get_db)):
+    """Records the payment and asks for approval in one step."""
+    bill = _bill(db, scope, bill_id, lock=True)
+    if bill.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="This bill is cancelled")
+    if not bill.journal_id:
+        raise HTTPException(status_code=409, detail="The bill must be approved before it is paid")
+    bank = scoped_account(db, scope, data.bank_account_id)
+    if not bank.is_bank:
+        raise HTTPException(status_code=422, detail="Not a bank account")
+    paid = sum((money(p.amount) for p in bill.payments), ZERO)
+    due = money(bill.total_amount) - money(bill.tds_amount) - paid
+    amount = money(data.amount)
+    if amount > due:
+        raise HTTPException(status_code=422, detail=f"Only {due} is left to pay on this bill")
+    ensure_period_open(db, scope, data.payment_date)
+    pay = VendorPayment(tenant_id=scope.tenant_id, company_id=scope.company_id, bill_id=bill.id, amount=amount,
+                        payment_date=data.payment_date, payment_method=data.payment_method, reference=data.reference, notes=data.notes)
+    db.add(pay)
+    db.flush()
+    req = BillPostingRequest(tenant_id=scope.tenant_id, company_id=scope.company_id, kind="PAYMENT", vendor_payment_id=pay.id,
+                             vendor_bill_id=bill.id, bank_account_id=bank.id, notes=data.notes, created_by=scope.actor)
+    db.add(req)
+    db.flush()
+    audit(db, scope, "PAYMENT_POSTING_REQUESTED", "vendor_bill", bill.id, {"payment_id": pay.id, "amount": amount, "reference": data.reference})
+    db.commit()
+    return {**ser(req), "amount": amount}
+
+
+@router.delete("/payments/{payment_id}")
+def remove_unposted_payment(payment_id: int, scope: Scope = Depends(require_roles("ACCOUNTS", "FINANCE_REVIEWER")), db: Session = Depends(get_db)):
+    """Removes a payment that never reached the books (for example after its approval was refused), so the bill is due again."""
+    pay = db.query(VendorPayment).filter(VendorPayment.id == payment_id, VendorPayment.company_id == scope.company_id).with_for_update().first()
+    if not pay:
+        raise HTTPException(status_code=404, detail="Vendor payment not found")
+    if pay.journal_id or _pending_exists(db, BillPostingRequest.vendor_payment_id, pay.id):
+        raise HTTPException(status_code=409, detail="This payment is in the books or waiting for approval")
+    for r in db.query(BillPostingRequest).filter(BillPostingRequest.vendor_payment_id == pay.id):
+        r.vendor_payment_id = None
+    audit(db, scope, "VENDOR_PAYMENT_REMOVED", "vendor_bill", pay.bill_id,
+          {"payment_id": pay.id, "amount": pay.amount, "payment_date": pay.payment_date, "reference": pay.reference})
+    db.flush()
+    db.delete(pay)
+    db.commit()
+    return {"removed": payment_id}
 
 
 @router.get("")

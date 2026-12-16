@@ -18,7 +18,7 @@ from app.modules.foundation.schemas import (
     PeriodCreate, PeriodLock, SeriesUpdate, ServiceItemCreate,
     ServiceItemUpdate, TaxRuleCreate,
 )
-from app.modules.foundation.services import get_company, now, scoped_account
+from app.modules.foundation.services import get_company, now, other_approvers, scoped_account
 
 router = APIRouter(prefix="/api/foundation", tags=["Foundation"])
 
@@ -35,7 +35,7 @@ def _row(obj, fields):
 
 COMPANY_FIELDS = ["id", "tenant_id", "name", "code", "legal_name", "entity_type", "gstin", "pan", "tan",
                   "cin_llpin", "state_code", "registered_address", "city", "pincode", "base_currency", "einvoice_applicable",
-                  "lut_number", "lut_valid_from", "lut_valid_to", "tally_company_name", "is_active"]
+                  "lut_number", "lut_valid_from", "lut_valid_to", "tally_company_name", "is_active", "solo_approval"]
 
 
 @router.get("/company")
@@ -62,6 +62,10 @@ def update_company(data: CompanyUpdate, scope: Scope = Depends(require_roles("AD
         changes["tan"] = changes["tan"].upper()
         if not TAN_RE.match(changes["tan"]):
             raise HTTPException(status_code=422, detail="Invalid TAN format")
+    if changes.get("solo_approval") is None:
+        changes.pop("solo_approval", None)
+    if changes.get("solo_approval") and not company.solo_approval and other_approvers(db, scope):
+        raise HTTPException(status_code=422, detail="Solo approval is only for companies with one approver. Other people here can already approve.")
     if changes.get("code"):
         changes["code"] = changes["code"].upper()
     before = _row(company, list(changes.keys()))

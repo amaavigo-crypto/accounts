@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { del, get, post } from "./api";
+import { ask, askIrn, askIrnCancel, askReason } from "../app/ask";
 import { Badge, Card, Field, Grid, Msg, Table, inr, today, uid, useAction, useLoad } from "./ui";
 import { fileUrl, hasRole } from "../services/session";
 
@@ -29,11 +30,9 @@ export function TaxInvoices() {
   }, "Draft created");
 
   const step = (inv, action) => act.run(() => post(`/api/tax-invoices/${inv.id}/${action}`), `Invoice ${action}d`);
-  const recordIrn = (inv) => {
-    const irn = prompt("IRN from the IRP");
-    if (!irn) return;
-    const ack = prompt("Ack number") || "";
-    act.run(() => post(`/api/tax-invoices/${inv.id}/irn`, { irn, ack_no: ack, ack_date: new Date().toISOString() }), "IRN recorded");
+  const recordIrn = async (inv) => {
+    const r = await askIrn();
+    r && act.run(() => post(`/api/tax-invoices/${inv.id}/irn`, r), "E-invoice number saved");
   };
 
   return (
@@ -87,7 +86,7 @@ export function TaxInvoices() {
           <p style={{ fontSize: 12, color: "#667085" }}>GST type (CGST+SGST / IGST / export) and rates are decided by the server from the client's place of supply and CA-approved tax rules.</p>
           <div className="bill-actions">
             <button type="button" onClick={() => setForm({ ...form, lines: [...form.lines, emptyLine()] })}>+ Line</button>
-            <button type="button" onClick={save} disabled={act.busy}>Save draft</button>
+            <button className="primary" type="button" onClick={save} disabled={act.busy}>Save draft</button>
             <button type="button" onClick={() => setForm(null)}>Cancel</button>
           </div>
         </section>
@@ -111,7 +110,7 @@ export function TaxInvoices() {
           </div>
         </section>
       )}
-      <Card title="Tax invoices" actions={hasRole("ACCOUNTS", "SALES", "FINANCE_REVIEWER") && !form && <button onClick={startNew}>+ New tax invoice</button>}>
+      <Card title="Tax invoices" actions={hasRole("ACCOUNTS", "SALES", "FINANCE_REVIEWER") && !form && <button className="primary" onClick={startNew}>+ New tax invoice</button>}>
         <Table rows={list.data} columns={[
           { label: "Number", render: (r) => r.invoice_number || <em>draft #{r.id}</em> },
           { label: "Date", key: "invoice_date" },
@@ -124,10 +123,10 @@ export function TaxInvoices() {
           { label: "Actions", render: (r) => (
             <div className="bill-actions">
               {r.status === "DRAFT" && <><button onClick={() => step(r, "submit")}>Submit</button><button onClick={() => act.run(() => del(`/api/tax-invoices/${r.id}`), "Draft deleted")}>Delete</button></>}
-              {r.status === "PENDING_APPROVAL" && hasRole("APPROVER") && <><button onClick={() => step(r, "approve")}>Approve</button><button onClick={() => { const reason = prompt("Reason"); reason && act.run(() => post(`/api/tax-invoices/${r.id}/reject`, { reason }), "Sent back to draft"); }}>Reject</button></>}
+              {r.status === "PENDING_APPROVAL" && hasRole("APPROVER") && <><button onClick={() => step(r, "approve")}>Approve</button><button onClick={async () => { const reason = await askReason("Send this back?"); reason && act.run(() => post(`/api/tax-invoices/${r.id}/reject`, { reason }), "Sent back to draft"); }}>Reject</button></>}
               {r.status === "APPROVED" && r.irn_required === "YES" && !r.irn && irp?.mode !== "OFF" && irp?.configured && <button onClick={() => act.run(() => post(`/api/einvoice/${r.id}/generate`), irp.mode === "MOCK" ? "IRN generated (MOCK: not registered with the government)" : "IRN generated")}>Generate IRN</button>}
               {r.status === "APPROVED" && r.irn_required === "YES" && !r.irn && <button onClick={() => recordIrn(r)}>Record IRN by hand</button>}
-              {r.status === "APPROVED" && r.irn && r.irn_mode !== "MANUAL" && hasRole("APPROVER", "FINANCE_REVIEWER") && <button onClick={() => { const remark = prompt("Remark (required by the IRP)"); if (!remark) return; const code = prompt("Reason: 1 duplicate, 2 data entry mistake, 3 order cancelled, 4 other", "2"); code && act.run(() => post(`/api/einvoice/${r.id}/cancel`, { reason_code: code, remark }), "IRN cancelled. The invoice is cancelled too: prepare a new one."); }}>Cancel IRN</button>}
+              {r.status === "APPROVED" && r.irn && r.irn_mode !== "MANUAL" && hasRole("APPROVER", "FINANCE_REVIEWER") && <button onClick={async () => { const x = await askIrnCancel(); x && act.run(() => post(`/api/einvoice/${r.id}/cancel`, x), "IRN cancelled. The invoice is cancelled too: prepare a new one."); }}>Cancel IRN</button>}
               {r.irn && r.irn_mode === "MOCK" && <span title="Test IRN only: not registered with the government"><Badge value="MOCK IRN" /></span>}
               {r.status === "APPROVED" && (r.irn_required !== "YES" || r.irn) && <button onClick={() => step(r, "issue")}>Issue</button>}
               {r.status === "ISSUED" && <><a href={fileUrl(`/api/tax-invoices/${r.id}/pdf`)} target="_blank" rel="noreferrer">PDF</a>
@@ -159,7 +158,7 @@ function PendingCreditNotes({ invoices, onChange }) {
         { label: "Actions", render: (r) => r.status === "PENDING_APPROVAL" && hasRole("APPROVER") && (
           <div className="bill-actions">
             <button onClick={() => act.run(() => post(`/api/tax-invoices/credit-notes/${r.id}/approve`), "Credit note issued")}>Approve & issue</button>
-            <button onClick={() => { const reason = prompt("Reason"); reason && act.run(() => post(`/api/tax-invoices/credit-notes/${r.id}/reject`, { reason }), "Rejected"); }}>Reject</button>
+            <button onClick={async () => { const reason = await askReason("Send this back?"); reason && act.run(() => post(`/api/tax-invoices/credit-notes/${r.id}/reject`, { reason }), "Rejected"); }}>Reject</button>
           </div>) },
       ]} />
     </Card>
@@ -196,10 +195,15 @@ export function Receipts() {
     setForm(null);
   }, "Receipt sent for approval");
 
-  const apply = (a) => {
-    const inv = prompt("AR invoice ID to apply this advance to");
-    const amount = inv && prompt(`Amount (available ${a.available})`);
-    if (inv && amount) act.run(() => post(`/api/receipts/${a.receipt_id}/apply-advance`, { ar_invoice_id: Number(inv), amount, application_date: today(), idempotency_key: uid("ADV") }), "Advance applied");
+  const apply = async (a) => {
+    const open = (await get("/api/receivables/invoices")).filter((i) => i.client_id === a.client_id && Number(i.outstanding_amount) > 0 && i.currency === "INR");
+    if (!open.length) return act.setMsg({ ok: "", err: "This client has no unpaid invoice to use the advance on" });
+    const r = await ask({ title: "Use this advance", ok: "Use advance", fields: [
+      { name: "inv", label: "On which invoice?", type: "select", required: true, value: open[0].id, options: open.map((i) => ({ value: i.id, label: `${i.invoice_number}, ${inr(i.outstanding_amount)} unpaid` })) },
+      { name: "amount", label: "Amount", type: "number", required: true, value: Math.min(Number(a.available), Number(open[0].outstanding_amount)), hint: `${inr(a.available)} available` }] });
+    if (!r) return;
+    const { inv, amount } = r;
+    act.run(() => post(`/api/receipts/${a.receipt_id}/apply-advance`, { ar_invoice_id: Number(inv), amount, application_date: today(), idempotency_key: uid("ADV") }), "Advance applied");
   };
 
   return (
@@ -226,10 +230,10 @@ export function Receipts() {
             ]} />
           )}
           <p style={{ fontSize: 12 }}>Settles {inr(gross)} · allocated {inr(allocated)} · held as advance {inr(Math.max(gross - allocated, 0))}</p>
-          <div className="bill-actions"><button onClick={save} disabled={act.busy}>Submit for approval</button><button onClick={() => setForm(null)}>Cancel</button></div>
+          <div className="bill-actions"><button className="primary" onClick={save} disabled={act.busy}>Submit for approval</button><button onClick={() => setForm(null)}>Cancel</button></div>
         </section>
       )}
-      <Card title="Receipts" actions={hasRole("ACCOUNTS", "FINANCE_REVIEWER") && !form && <button onClick={() => setForm({ receipt_date: today(), bank_account_id: "", bank_reference: "", amount_received: "", tds_amount: "", tds_section: "", bank_charges: "", key: uid("RCPT"), alloc: {} })}>+ Record receipt</button>}>
+      <Card title="Receipts" actions={hasRole("ACCOUNTS", "FINANCE_REVIEWER") && !form && <button className="primary" onClick={() => setForm({ receipt_date: today(), bank_account_id: "", bank_reference: "", amount_received: "", tds_amount: "", tds_section: "", bank_charges: "", key: uid("RCPT"), alloc: {} })}>+ Record receipt</button>}>
         <Table rows={list.data} columns={[
           { label: "Number", render: (r) => r.receipt_number || <em>pending #{r.id}</em> },
           { label: "Date", key: "receipt_date" }, { label: "Client", render: (r) => clientName(r.client_id) },

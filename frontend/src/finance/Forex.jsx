@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { get, post } from "./api";
+import { ask } from "../app/ask";
 import { Badge, Card, Field, Grid, Msg, Table, Tabs, inr, today, uid, useAction, useLoad } from "./ui";
 import { hasRole } from "../services/session";
 
@@ -51,7 +52,7 @@ export function Forex() {
               <Field label="Bank charges (INR)"><input type="number" value={form.bank_charges} onChange={(e) => setForm({ ...form, bank_charges: e.target.value })} /></Field>
             </Grid>
             <p>Book value cleared: <b>{inr(book)}</b>. Exchange {diff >= 0 ? "gain" : "loss"}: <b>{inr(Math.abs(diff))}</b> (before charges). Paying the full balance clears the invoice with no rounding leftovers.</p>
-            <div className="bill-actions"><button onClick={save} disabled={act.busy || !form.inr_received || !form.bank_reference}>Save</button><button onClick={() => setForm(null)}>Cancel</button></div>
+            <div className="bill-actions"><button className="primary" onClick={save} disabled={act.busy || !form.inr_received || !form.bank_reference}>Save</button><button onClick={() => setForm(null)}>Cancel</button></div>
           </section>
         )}
       </>)}
@@ -65,7 +66,7 @@ export function Forex() {
             { label: "", render: (r) => (
               <div className="bill-actions">
                 {r.status === "PENDING_APPROVAL" && hasRole("APPROVER", "FINANCE_REVIEWER") && <><button onClick={() => act.run(() => post(`/api/forex/remittances/${r.id}/approve`), "Approved and posted")}>Approve</button><button onClick={() => act.run(() => post(`/api/forex/remittances/${r.id}/reject`), "Rejected")}>Reject</button></>}
-                {!r.firc_number && r.status !== "REJECTED" && <button onClick={() => { const n = prompt("FIRC / FIRA number"); n && act.run(() => post(`/api/forex/remittances/${r.id}/firc`, { firc_number: n, firc_date: today() }), "FIRC saved"); }}>Add FIRC</button>}
+                {!r.firc_number && r.status !== "REJECTED" && <button onClick={async () => { const x = await ask({ title: "Add the bank certificate", text: "The FIRC or FIRA proves the export money came in.", fields: [{ name: "firc_number", label: "FIRC / FIRA number", required: true, min: 3 }, { name: "firc_date", label: "Date on it", type: "date", required: true, value: today() }] }); x && act.run(() => post(`/api/forex/remittances/${r.id}/firc`, x), "Certificate saved"); }}>Add FIRC</button>}
               </div>) },
           ]} />
         </Card>

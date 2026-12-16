@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { get, patch, post } from "./api";
+import { askReason } from "../app/ask";
 import { Badge, Card, Field, Grid, Msg, Table, inr, today, useAction, useLoad } from "./ui";
 import { fileUrl, hasRole } from "../services/session";
 
@@ -71,8 +72,8 @@ export function ProformaInvoices() {
   }, "Proforma draft created");
 
   const setStatus = (p, status, okText, extra = {}) => act.run(() => patch(`/api/proforma-invoices/${p.id}/status`, { status, ...extra }), okText);
-  const reject = (p) => {
-    const reason = prompt("Reason for rejection");
+  const reject = async (p) => {
+    const reason = await askReason("Send this proforma back?");
     reason && setStatus(p, "REJECTED", "Sent back", { reason });
   };
 
@@ -139,12 +140,12 @@ export function ProformaInvoices() {
           <p style={{ fontSize: 12, color: "#667085" }}>A proforma is an estimate, not a tax invoice. GST rates come only from CA-approved tax rules; the final split (CGST+SGST / IGST) is decided on the tax invoice.</p>
           <div className="bill-actions">
             <button type="button" onClick={() => setForm({ ...form, lines: [...form.lines, emptyLine()] })}>+ Line</button>
-            <button type="button" onClick={save} disabled={act.busy || !form.client_id || missingRate || form.lines.some((l) => !l.service_item_id)}>Save draft</button>
+            <button className="primary" type="button" onClick={save} disabled={act.busy || !form.client_id || missingRate || form.lines.some((l) => !l.service_item_id)}>Save draft</button>
             <button type="button" onClick={() => setForm(null)}>Cancel</button>
           </div>
         </section>
       )}
-      <Card title="Proforma invoices" actions={canMake && !form && <button onClick={startNew}>+ New proforma</button>}>
+      <Card title="Proforma invoices" actions={canMake && !form && <button className="primary" onClick={startNew}>+ New proforma</button>}>
         <Table rows={list.data} columns={[
           { label: "Number", key: "invoice_number" },
           { label: "Date", key: "issue_date" },

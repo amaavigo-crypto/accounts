@@ -3,9 +3,9 @@ import { call, get, post, put } from "./api";
 import { Badge, Card, Msg, Table, useAction, useLoad } from "./ui";
 import { hasRole } from "../services/session";
 
-const DOC_TYPES = ["PAN", "GST Certificate", "Incorporation Certificate", "Contract", "Other"];
+export const DOC_TYPES = ["PAN", "GST Certificate", "Incorporation Certificate", "Contract", "Other"];
 
-function Step({ done, title, children }) {
+export function Step({ done, title, children }) {
   return (
     <div style={{ display: "flex", gap: 12, padding: "12px 0", borderBottom: "1px solid #e6ebf3" }}>
       <div style={{ width: 22, fontWeight: 800, color: done ? "#1b9e68" : "#9aa7bd" }}>{done ? "✓" : "○"}</div>

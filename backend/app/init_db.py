@@ -28,7 +28,8 @@ with engine.begin() as connection:
     connection.execute(text("""
         ALTER TABLE companies
         ADD COLUMN IF NOT EXISTS city VARCHAR(100),
-        ADD COLUMN IF NOT EXISTS pincode VARCHAR(6)
+        ADD COLUMN IF NOT EXISTS pincode VARCHAR(6),
+        ADD COLUMN IF NOT EXISTS solo_approval BOOLEAN NOT NULL DEFAULT FALSE
     """))
     connection.execute(text("""
         ALTER TABLE tax_invoices

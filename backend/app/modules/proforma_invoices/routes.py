@@ -17,7 +17,7 @@ from app.core.deps import Scope, get_scope
 from app.database import get_db
 from app.shared.models import Company
 from app.modules.foundation.models import ServiceItem
-from app.modules.foundation.services import tax_rule
+from app.modules.foundation.services import check_maker, tax_rule
 from app.modules.client_management.models import Client
 from app.modules.proforma_invoices.models import ProformaInvoice, ProformaInvoiceLine
 from app.modules.proforma_invoices.schemas import ProformaCreate, ProformaStatusUpdate
@@ -317,8 +317,8 @@ def update_proforma_status(invoice_id: int, data: ProformaStatusUpdate, tenant_i
         invoice.rejection_reason = None
     elif requested == "APPROVED":
         scope.require("APPROVER", "FINANCE_REVIEWER")
-        if invoice.submitted_by and invoice.submitted_by == actor:
-            raise HTTPException(status_code=403, detail="Maker-checker: you cannot approve a proforma you submitted")
+        check_maker(db, scope, invoice.submitted_by, "PROFORMA", "Maker-checker: you cannot approve a proforma you submitted",
+                    {"proforma": invoice.invoice_number})
         invoice.approved_by = actor
         invoice.approved_at = now
         invoice.rejected_by = None

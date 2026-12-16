@@ -13,7 +13,7 @@ from app.core.money import ZERO, money
 from app.database import get_db
 from app.modules.client_management.models import Client
 from app.modules.foundation.models import ServiceItem
-from app.modules.foundation.services import next_number, now
+from app.modules.foundation.services import check_maker, next_number, now
 from app.modules.revenue_ops.models import Contract, ContractMilestone, RecurringPlan
 from app.modules.tax_invoices.schemas import LineIn, TaxInvoiceCreate
 from app.modules.tax_invoices.services import build_draft
@@ -168,8 +168,7 @@ def activate(contract_id: int, scope: Scope = Depends(require_roles("APPROVER", 
     c = _get_contract(db, scope, contract_id, lock=True)
     if c.status != "DRAFT":
         raise HTTPException(status_code=409, detail=f"Contract is {c.status}")
-    if c.created_by == scope.actor:
-        raise HTTPException(status_code=403, detail="Maker-checker: you cannot activate a contract you created")
+    check_maker(db, scope, c.created_by, "CONTRACT", "Maker-checker: you cannot activate a contract you created", {"contract": c.contract_no})
     c.status, c.activated_by, c.activated_at = "ACTIVE", scope.actor, now()
     audit(db, scope, "CONTRACT_ACTIVATED", "contract", c.id)
     db.commit()

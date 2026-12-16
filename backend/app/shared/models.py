@@ -36,3 +36,5 @@ class Company(Base):
     lut_valid_to = Column(Date)
     tally_company_name = Column(String(200))      # exact company name loaded in TallyPrime
     is_active = Column(Boolean, nullable=False, default=True)
+    # One-person finance teams: the only approver may approve their own entries. Every use is audited.
+    solo_approval = Column(Boolean, nullable=False, default=False, server_default="false")

@@ -54,6 +54,20 @@ def resolve(exception_id: int, data: ResolveRequest, scope: Scope = Depends(get_
     return {"id": item.id, "status": item.status}
 
 
+@router.get("/self-approved")
+def self_approved(month: str, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Entries approved by the person who made them (solo approval), for the CA's monthly review. month = YYYY-MM"""
+    scope.require("AUDITOR", "FINANCE_REVIEWER", "APPROVER", "CA")
+    try:
+        start = datetime.strptime(month, "%Y-%m")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Month must look like 2026-12")
+    end = datetime(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    rows = db.query(AuditEvent).filter(AuditEvent.company_id == scope.company_id, AuditEvent.action == "SELF_APPROVED",
+                                       AuditEvent.created_at >= start, AuditEvent.created_at < end).order_by(AuditEvent.id)
+    return [{"id": a.id, "actor": a.actor, "details": a.details, "created_at": a.created_at} for a in rows]
+
+
 @router.get("/audit")
 def audit_log(entity_type: str | None = None, entity_id: str | None = None, limit: int = 200,
               scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
