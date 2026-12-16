@@ -24,7 +24,13 @@ from app.modules.reporting.routes import router as reporting_router
 from app.modules.banking.routes import router as banking_router
 from app.modules.compliance.routes import router as compliance_router
 
-app = FastAPI(title="AI Bookkeeping & Accounts Automation", version="2.0.0")
+app = FastAPI(title="Bookkeeping & Accounts Automation", version="2.1.0")
+
+
+@app.on_event("startup")
+def _resume_invoice_jobs():
+    from app.modules.invoice_processing.pipeline import recover_stuck_jobs
+    recover_stuck_jobs()
 
 app.add_middleware(
     CORSMiddleware,

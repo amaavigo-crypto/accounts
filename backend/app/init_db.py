@@ -77,4 +77,37 @@ with engine.begin() as connection:
         ADD COLUMN IF NOT EXISTS journal_id INTEGER REFERENCES journal_entries(id)
     """))
 
+with engine.begin() as connection:
+    # v3: rule/OCR invoice reading replaces the old AI extraction columns
+    connection.execute(text("""
+        ALTER TABLE invoice_documents
+        ADD COLUMN IF NOT EXISTS file_hash VARCHAR(64),
+        ADD COLUMN IF NOT EXISTS page_count INTEGER,
+        ADD COLUMN IF NOT EXISTS uploaded_by VARCHAR(150),
+        ADD COLUMN IF NOT EXISTS extraction_method VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS ocr_page_count INTEGER DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS page_words JSON,
+        ADD COLUMN IF NOT EXISTS sensitive_boxes JSON,
+        ADD COLUMN IF NOT EXISTS extracted_fields JSON,
+        ADD COLUMN IF NOT EXISTS template_id INTEGER REFERENCES invoice_vendor_templates(id),
+        ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS discard_reason TEXT,
+        DROP COLUMN IF EXISTS ai_extracted_data,
+        DROP COLUMN IF EXISTS ai_extraction_status,
+        DROP COLUMN IF EXISTS ai_extracted_at,
+        DROP COLUMN IF EXISTS ai_extraction_error,
+        DROP COLUMN IF EXISTS ai_extraction_model
+    """))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_invoice_documents_file_hash ON invoice_documents (file_hash)"))
+    # old pipeline states -> new ones; old documents get re-read by the new engine
+    connection.execute(text("""
+        UPDATE invoice_documents SET review_status = CASE
+            WHEN approved_vendor_bill_id IS NOT NULL THEN 'BILL_CREATED' ELSE 'PENDING' END
+        WHERE review_status NOT IN ('PENDING', 'BILL_CREATED', 'DISCARDED')
+    """))
+    connection.execute(text("""
+        UPDATE invoice_documents SET automation_status = 'QUEUED'
+        WHERE review_status = 'PENDING' AND automation_status NOT IN ('READY', 'FAILED', 'QUEUED')
+    """))
+
 print("Database tables created/updated successfully!")

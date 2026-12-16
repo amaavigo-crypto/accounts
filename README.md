@@ -39,6 +39,21 @@ cd ../frontend && npm install && npm run dev   # VITE_API_URL defaults to http:/
 Then in the app (or API): Settings → load defaults → fill company GST/PAN/state/Tally name →
 CA approves GST rules → add service items → add users and roles.
 
+## Vendor invoice reading (no AI)
+
+Accounts Payable → Vendor invoice inbox. Upload many PDFs/photos at once; each is read in the background:
+digital PDFs by PyMuPDF (exact text), scanned pages and photos by **Tesseract OCR**. Fields are found by fixed
+rules (labels, GSTIN checksum, date/amount patterns, taxable + GST + round-off = total). The user reviews a
+pre-filled bill form next to the page image, fixes anything highlighted, and saves → vendor bill.
+"⌖ pick" lets the user draw a box on the page for a field; on save the system remembers where each vendor
+prints its fields (zone template) so that vendor's next invoices read better. PAN, bank account, IFSC and
+Aadhaar numbers are blacked out for users without a finance role.
+
+Tesseract is needed only for scans/photos. Windows: install from https://github.com/UB-Mannheim/tesseract/wiki
+(add to PATH or set `TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe` in `backend/.env`).
+Linux: `apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd` (the Dockerfile does this).
+After pulling: `pip install -r requirements.txt` and `python -m app.init_db` (drops the old AI columns).
+
 ## Using Neon (managed Postgres)
 
 1. Create a Neon project in a nearby region (Singapore/Mumbai). Turn on point-in-time recovery (paid plan) for real books.
@@ -57,7 +72,7 @@ connections; keep the total under your plan's limit. Supabase works the same way
 
 ```bash
 export POSTGRES_PASSWORD=...      # strong
-cp backend/.env.example backend/.env   # JWT_SECRET, CORS_ORIGINS, SMTP, GROQ
+cp backend/.env.example backend/.env   # JWT_SECRET, CORS_ORIGINS, SMTP
 docker compose up -d --build
 docker compose exec api python -m app.bootstrap ...
 ```

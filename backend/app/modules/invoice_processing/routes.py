@@ -1,1392 +1,350 @@
-
-import os
-import json
-import re
-
+"""Vendor invoice inbox: upload (many at once) -> rule/OCR extraction (no AI) ->
+person reviews the pre-filled bill form -> save creates the vendor bill."""
+import hashlib
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
+from typing import Optional
 from uuid import uuid4
-from datetime import datetime, date
-from decimal import Decimal, InvalidOperation
 
-import fitz
-from groq import Groq
-
-from fastapi import (
-    APIRouter, BackgroundTasks, Depends,
-    File, HTTPException, UploadFile
-)
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit
 from app.core.deps import Scope, get_scope
-from app.database import get_db, SessionLocal
-from app.modules.invoice_processing.models import InvoiceDocument
-from app.modules.vendor_management.models import Vendor
+from app.database import get_db
 from app.modules.accounts_payable.models import VendorBill
+from app.modules.invoice_processing import pipeline
+from app.modules.invoice_processing.masking import can_see_unmasked
+from app.modules.invoice_processing.models import InvoiceDocument, InvoiceVendorTemplate
+from app.modules.invoice_processing.ocr import IMAGE_TYPES, MAX_PAGES, ExtractionError, count_pages, render_page_png, sniff_type, tesseract_available
+from app.modules.invoice_processing.templates import TEMPLATE_FIELDS, learn_zones, read_zone
+from app.modules.vendor_management.models import Vendor
 
-router = APIRouter(
-    prefix="/api/invoice-processing",
-    tags=["Invoice Processing"]
-)
+router = APIRouter(prefix="/api/invoice-processing", tags=["Invoice Processing"])
 
-UPLOAD_ROOT = (
-    Path(__file__).resolve().parents[3] / "uploads" / "invoices"
-)
-
-MAX_FILE_SIZE = 10 * 1024 * 1024
-
-GROQ_MODEL = os.getenv(
-    "GROQ_MODEL", "openai/gpt-oss-120b"
-)
+MAX_FILE_SIZE = 25 * 1024 * 1024
+MAX_FILES_PER_UPLOAD = 25
+ALLOWED_EXT = {".pdf": "application/pdf", **IMAGE_TYPES}
+PREPARER_ROLES = ("ACCOUNTS", "FINANCE_REVIEWER", "APPROVER")
 
 
-# -----------------------------------------
-# AI JSON SCHEMA
-# -----------------------------------------
-
-def nullable_string():
-    return {"type": ["string", "null"]}
-
-
-def build_invoice_schema():
-    line_item_properties = {
-        "description": nullable_string(),
-        "hsn_sac": nullable_string(),
-        "quantity": nullable_string(),
-        "unit": nullable_string(),
-        "rate": nullable_string(),
-        "taxable_amount": nullable_string(),
-        "cgst_rate": nullable_string(),
-        "cgst_amount": nullable_string(),
-        "sgst_rate": nullable_string(),
-        "sgst_amount": nullable_string(),
-        "igst_rate": nullable_string(),
-        "igst_amount": nullable_string(),
-        "total_amount": nullable_string()
-    }
-
-    return {
-        "type": "object",
-        "properties": {
-            "vendor_name": nullable_string(),
-            "vendor_gstin": nullable_string(),
-            "invoice_number": nullable_string(),
-            "invoice_date": nullable_string(),
-            "due_date": nullable_string(),
-            "po_number": nullable_string(),
-            "currency": nullable_string(),
-            "place_of_supply": nullable_string(),
-            "subtotal": nullable_string(),
-            "discount": nullable_string(),
-            "taxable_amount": nullable_string(),
-            "cgst_amount": nullable_string(),
-            "sgst_amount": nullable_string(),
-            "igst_amount": nullable_string(),
-            "cess_amount": nullable_string(),
-            "round_off": nullable_string(),
-            "total_tax": nullable_string(),
-            "grand_total": nullable_string(),
-            "amount_in_words": nullable_string(),
-            "line_items": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": line_item_properties,
-                    "required": list(line_item_properties.keys()),
-                    "additionalProperties": False
-                }
-            }
-        },
-        "required": [
-            "vendor_name",
-            "vendor_gstin",
-            "invoice_number",
-            "invoice_date",
-            "due_date",
-            "po_number",
-            "currency",
-            "place_of_supply",
-            "subtotal",
-            "discount",
-            "taxable_amount",
-            "cgst_amount",
-            "sgst_amount",
-            "igst_amount",
-            "cess_amount",
-            "round_off",
-            "total_tax",
-            "grand_total",
-            "amount_in_words",
-            "line_items"
-        ],
-        "additionalProperties": False
-    }
-
-
-# -----------------------------------------
-# COMMON HELPERS
-# -----------------------------------------
-
-
-def invoice_response(invoice):
-    return {
-        "id": invoice.id,
-        "original_filename": invoice.original_filename,
-        "content_type": invoice.content_type,
-        "file_size": invoice.file_size,
-
-        # PDF extraction
-        "processing_status": invoice.processing_status,
-        "extracted_at": invoice.extracted_at,
-        "extraction_error": invoice.extraction_error,
-
-        # AI extraction
-        "ai_extraction_status": invoice.ai_extraction_status,
-        "ai_extracted_at": invoice.ai_extracted_at,
-        "ai_extraction_error": invoice.ai_extraction_error,
-        "ai_extraction_model": invoice.ai_extraction_model,
-
-        # Vendor matching
-        "matched_vendor_id": invoice.matched_vendor_id,
-        "vendor_match_status": invoice.vendor_match_status,
-        "vendor_match_method": invoice.vendor_match_method,
-        "vendor_match_message": invoice.vendor_match_message,
-        "vendor_matched_at": invoice.vendor_matched_at,
-
-        # Automation
-        "automation_status": invoice.automation_status,
-        "automation_error": invoice.automation_error,
-        "processed_at": invoice.processed_at,
-
-        # Validation
-        "validation_status": invoice.validation_status,
-        "validation_results": invoice.validation_results,
-        "validation_message": invoice.validation_message,
-
-        # Accountant review
-        "review_status": invoice.review_status,
-        "reviewed_data": invoice.reviewed_data,
-        "reviewed_by": invoice.reviewed_by,
-        "reviewed_at": invoice.reviewed_at,
-
-        # Approval
-        "approved_by": invoice.approved_by,
-        "approved_at": invoice.approved_at,
-        "approved_vendor_bill_id": invoice.approved_vendor_bill_id,
-
-        "uploaded_at": invoice.uploaded_at,
-    }
-
-
-
-def get_invoice_or_404(db, invoice_id, tenant_id, company_id):
-    invoice = db.query(InvoiceDocument).filter(
-        InvoiceDocument.id == invoice_id,
-        InvoiceDocument.tenant_id == tenant_id,
-        InvoiceDocument.company_id == company_id
-    ).first()
-
-    if not invoice:
+def _doc(db, scope, doc_id) -> InvoiceDocument:
+    d = db.query(InvoiceDocument).filter(InvoiceDocument.id == doc_id, InvoiceDocument.company_id == scope.company_id).first()
+    if not d:
         raise HTTPException(404, "Invoice not found")
-
-    return invoice
-
-
-def get_safe_file_path(storage_key):
-    root = UPLOAD_ROOT.resolve()
-    file_path = (root / storage_key).resolve()
-
-    if not file_path.is_relative_to(root):
-        raise HTTPException(400, "Invalid invoice storage path")
-
-    return file_path
+    return d
 
 
-def normalize_gstin(value):
-    if not value:
-        return None
-
-    return re.sub(r"\s+", "", value).upper()
+def _fv(d, key):
+    return ((d.extracted_fields or {}).get(key) or {}).get("value")
 
 
-def normalize_vendor_name(value):
-    if not value:
-        return None
-
-    return " ".join(value.strip().casefold().split())
-
-
-def parse_money(value):
-    if value is None or str(value).strip() == "":
-        return None
-
-    cleaned = str(value).strip().replace(",", "")
-    negative = cleaned.startswith("(") and cleaned.endswith(")")
-
-    if negative:
-        cleaned = cleaned[1:-1]
-
-    cleaned = re.sub(r"[^0-9.\-]", "", cleaned)
-
-    if not cleaned:
-        return None
-
-    amount = Decimal(cleaned)
-    return -abs(amount) if negative else amount
-
-
-def extract_pdf_text_auto(invoice):
-    file_path = get_safe_file_path(invoice.storage_key)
-
-    if not file_path.is_file():
-        raise FileNotFoundError("Invoice PDF file not found")
-
-    page_texts = []
-
-    with fitz.open(file_path) as pdf:
-        for page_number, page in enumerate(pdf, start=1):
-            page_texts.append(
-                f"--- Page {page_number} ---\n{page.get_text('text').strip()}"
-            )
-
-    extracted_text = "\n\n".join(page_texts).strip()
-
-    if not extracted_text:
-        invoice.processing_status = "NEEDS_OCR"
-        invoice.extraction_error = "No embedded text found. OCR is required."
-        return False
-
-    invoice.extracted_text = extracted_text
-    invoice.extracted_at = datetime.utcnow()
-    invoice.processing_status = "EXTRACTED"
-    invoice.extraction_error = None
-    return True
-
-
-def ai_extract_auto(invoice):
-    api_key = os.getenv("GROQ_API_KEY")
-
-    if not api_key:
-        raise ValueError("GROQ_API_KEY is not configured")
-
-    client = Groq(api_key=api_key)
-
-    response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {
-                "role": "system",
-                "content": """
-Extract invoice information only from the supplied text.
-Never invent missing information. Return null for missing fields.
-Return monetary values as strings and dates as YYYY-MM-DD.
-Do not calculate missing taxes or totals.
-Extract every visible line item.
-Do not include bank account details.
-"""
-            },
-            {
-                "role": "user",
-                "content": (
-                    "Extract invoice information:\n\n"
-                    + invoice.extracted_text[:50000]
-                )
-            }
-        ],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "invoice_extraction",
-                "strict": True,
-                "schema": build_invoice_schema()
-            }
-        },
-        reasoning_effort="low",
-        max_completion_tokens=6000
-    )
-
-    result_text = response.choices[0].message.content
-
-    if not result_text:
-        raise ValueError("Groq returned an empty response")
-
-    invoice.ai_extracted_data = json.loads(result_text)
-    invoice.ai_extraction_status = "COMPLETED"
-    invoice.ai_extracted_at = datetime.utcnow()
-    invoice.ai_extraction_error = None
-    invoice.ai_extraction_model = GROQ_MODEL
-
-    invoice.matched_vendor_id = None
-    invoice.vendor_match_status = "NOT_CHECKED"
-    invoice.vendor_match_method = None
-    invoice.vendor_match_message = None
-    invoice.vendor_matched_at = None
-
-
-def match_vendor_auto(db, invoice):
-    data = invoice.ai_extracted_data or {}
-
-    gstin = normalize_gstin(data.get("vendor_gstin"))
-    name = normalize_vendor_name(data.get("vendor_name"))
-
-    vendors = db.query(Vendor).filter(
-        Vendor.tenant_id == invoice.tenant_id,
-        Vendor.company_id == invoice.company_id
-    ).all()
-
-    matches = []
-
-    if gstin:
-        matches = [
-            v for v in vendors
-            if normalize_gstin(v.gstin) == gstin
-        ]
-        invoice.vendor_match_method = "GSTIN_EXACT"
-
-    elif name:
-        matches = [
-            v for v in vendors
-            if normalize_vendor_name(v.name) == name
-        ]
-        invoice.vendor_match_method = "NAME_EXACT"
-
-    if len(matches) == 1:
-        invoice.matched_vendor_id = matches[0].id
-        invoice.vendor_match_status = "MATCHED"
-        invoice.vendor_match_message = (
-            f"Matched with vendor: {matches[0].name}"
-        )
-    elif len(matches) > 1:
-        invoice.matched_vendor_id = None
-        invoice.vendor_match_status = "REVIEW_REQUIRED"
-        invoice.vendor_match_message = "Multiple vendor matches found."
-    else:
-        invoice.matched_vendor_id = None
-        invoice.vendor_match_status = "NOT_MATCHED"
-        invoice.vendor_match_message = "No exact vendor match found."
-
-    invoice.vendor_matched_at = datetime.utcnow()
-
-
-def validate_invoice_auto(db, invoice):
-    data = invoice.ai_extracted_data or {}
-    issues = []
-    warnings = []
-    checks = []
-
-    # Required fields
-    required = {
-        "vendor_name": "Vendor name",
-        "invoice_number": "Invoice number",
-        "invoice_date": "Invoice date",
-        "grand_total": "Grand total"
+def summary(d: InvoiceDocument) -> dict:
+    v = d.validation_results or {}
+    return {
+        "id": d.id, "original_filename": d.original_filename, "content_type": d.content_type, "file_size": d.file_size,
+        "page_count": d.page_count, "extraction_method": d.extraction_method, "ocr_page_count": d.ocr_page_count,
+        "automation_status": d.automation_status, "automation_error": d.automation_error,
+        "extraction_note": d.extraction_error, "validation_status": d.validation_status,
+        "issue_count": len(v.get("issues") or []), "warning_count": len(v.get("warnings") or []),
+        "vendor_match_status": d.vendor_match_status, "matched_vendor_id": d.matched_vendor_id,
+        "vendor_name": _fv(d, "vendor_name"), "invoice_number": _fv(d, "invoice_number"),
+        "invoice_date": _fv(d, "invoice_date"), "grand_total": _fv(d, "grand_total"),
+        "review_status": d.review_status, "vendor_bill_id": d.approved_vendor_bill_id,
+        "uploaded_by": d.uploaded_by, "uploaded_at": d.uploaded_at, "processed_at": d.processed_at,
     }
 
-    missing = [
-        label for field, label in required.items()
-        if not data.get(field) or not str(data[field]).strip()
-    ]
 
-    if missing:
-        issues.append({
-            "code": "MISSING_REQUIRED_FIELDS",
-            "message": "Missing: " + ", ".join(missing)
-        })
-    else:
-        checks.append("Required fields are present.")
-
-    # Date validation
-    invoice_date = None
-    due_date = None
-
-    try:
-        if data.get("invoice_date"):
-            invoice_date = date.fromisoformat(data["invoice_date"])
-    except (ValueError, TypeError):
-        issues.append({
-            "code": "INVALID_INVOICE_DATE",
-            "message": "Invoice date is invalid."
-        })
-
-    try:
-        if data.get("due_date"):
-            due_date = date.fromisoformat(data["due_date"])
-    except (ValueError, TypeError):
-        issues.append({
-            "code": "INVALID_DUE_DATE",
-            "message": "Due date is invalid."
-        })
-
-    if invoice_date and due_date and due_date < invoice_date:
-        issues.append({
-            "code": "INVALID_DATE_ORDER",
-            "message": "Due date is earlier than invoice date."
-        })
-
-    # GSTIN format
-    gstin = normalize_gstin(data.get("vendor_gstin"))
-
-    if gstin and not re.fullmatch(
-        r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]",
-        gstin
-    ):
-        issues.append({
-            "code": "INVALID_GSTIN",
-            "message": "Vendor GSTIN format is invalid."
-        })
-
-    # Vendor matching
-    if invoice.vendor_match_status != "MATCHED":
-        issues.append({
-            "code": "VENDOR_NOT_MATCHED",
-            "message": invoice.vendor_match_message or
-                       "Vendor needs review."
-        })
-    else:
-        vendor = db.query(Vendor).filter(
-            Vendor.id == invoice.matched_vendor_id,
-            Vendor.tenant_id == invoice.tenant_id,
-            Vendor.company_id == invoice.company_id
-        ).first()
-
-        if not vendor:
-            issues.append({
-                "code": "VENDOR_NOT_FOUND",
-                "message": "Matched vendor record was not found."
-            })
-        elif gstin and vendor.gstin:
-            if gstin != normalize_gstin(vendor.gstin):
-                issues.append({
-                    "code": "GSTIN_MISMATCH",
-                    "message": "Invoice GSTIN differs from vendor GSTIN."
-                })
-
-    # Decimal-based amount checks
-    def amount(field):
-        value = data.get(field)
-        if value is None or str(value).strip() == "":
-            return None
-        try:
-            return Decimal(str(value).replace(",", "").replace("₹", "").strip())
-        except (InvalidOperation, ValueError):
-            issues.append({
-                "code": "INVALID_AMOUNT",
-                "message": f"{field} is not a valid amount."
-            })
-            return None
-
-    taxable = amount("taxable_amount")
-    total_tax = amount("total_tax")
-    grand_total = amount("grand_total")
-    round_off = amount("round_off") or Decimal("0")
-
-    tax_fields = [
-        "cgst_amount", "sgst_amount",
-        "igst_amount", "cess_amount"
-    ]
-    tax_values = [amount(field) for field in tax_fields]
-
-    if total_tax is not None and any(v is not None for v in tax_values):
-        tax_sum = sum(
-            (v or Decimal("0") for v in tax_values),
-            Decimal("0")
-        )
-        if abs(tax_sum - total_tax) > Decimal("0.02"):
-            issues.append({
-                "code": "TAX_TOTAL_MISMATCH",
-                "message": "Individual taxes do not equal total tax."
-            })
-
-    if taxable is not None and total_tax is not None and grand_total is not None:
-        expected = taxable + total_tax + round_off
-        if abs(expected - grand_total) > Decimal("0.02"):
-            issues.append({
-                "code": "GRAND_TOTAL_MISMATCH",
-                "message": "Invoice amount arithmetic does not match."
-            })
-        else:
-            checks.append("Grand total arithmetic is consistent.")
-    else:
-        warnings.append({
-            "code": "AMOUNT_CHECK_INCOMPLETE",
-            "message": "Not all amount fields were available for arithmetic checks."
-        })
-
-    if not data.get("vendor_gstin"):
-        warnings.append({
-            "code": "GSTIN_MISSING",
-            "message": "Vendor GSTIN was not extracted."
-        })
-
-    status = "REVIEW_REQUIRED" if issues else "PASSED"
-
-    invoice.validation_status = status
-    invoice.validation_results = {
-        "status": status,
-        "issues": issues,
-        "warnings": warnings,
-        "checks_passed": checks
-    }
-    invoice.validation_message = (
-        f"{len(issues)} issue(s) require review."
-        if issues else
-        f"Validation passed with {len(warnings)} warning(s)."
-        if warnings else
-        "All available validation checks passed."
-    )
-
-
-def process_invoice_pipeline(invoice_id, tenant_id, company_id):
-    db = SessionLocal()
-
-    try:
-        invoice = db.query(InvoiceDocument).filter(
-            InvoiceDocument.id == invoice_id,
-            InvoiceDocument.tenant_id == tenant_id,
-            InvoiceDocument.company_id == company_id
-        ).first()
-
-        if not invoice:
-            return
-
-        invoice.automation_status = "PROCESSING"
-        invoice.automation_error = None
-        db.commit()
-
-        # 1. Extract PDF text
-        if not extract_pdf_text_auto(invoice):
-            invoice.automation_status = "REVIEW_REQUIRED"
-            invoice.validation_status = "REVIEW_REQUIRED"
-            invoice.validation_message = "OCR is required for this PDF."
-            invoice.processed_at = datetime.utcnow()
-            db.commit()
-            return
-
-        db.commit()
-
-        # 2. AI extraction
-        invoice.ai_extraction_status = "PROCESSING"
-        db.commit()
-
-        ai_extract_auto(invoice)
-        db.commit()
-
-        # 3. Vendor matching
-        match_vendor_auto(db, invoice)
-        db.commit()
-
-        # 4. Invoice validation
-        validate_invoice_auto(db, invoice)
-
-        invoice.automation_status = (
-            "COMPLETED"
-            if invoice.validation_status == "PASSED"
-            else "REVIEW_REQUIRED"
-        )
-        invoice.processed_at = datetime.utcnow()
-        db.commit()
-
-    except Exception as error:
-        db.rollback()
-
-        invoice = db.query(InvoiceDocument).filter(
-            InvoiceDocument.id == invoice_id,
-            InvoiceDocument.tenant_id == tenant_id,
-            InvoiceDocument.company_id == company_id
-        ).first()
-
-        if invoice:
-            invoice.automation_status = "FAILED"
-            invoice.automation_error = str(error)[:2000]
-            invoice.processed_at = datetime.utcnow()
-            db.commit()
-
-    finally:
-        db.close()
-
-# -----------------------------------------
-# UPLOAD INVOICE
-# -----------------------------------------
-
+# ---------------------------------------------------------------- upload
 
 @router.post("/upload")
-async def upload_invoice(
-    background_tasks: BackgroundTasks,
-    tenant_id: int,
-    company_id: int,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db)
-):
-    original_filename = (
-        (file.filename or "").replace("\\", "/").split("/")[-1]
-    )
-
-    if not original_filename or len(original_filename) > 255:
-        raise HTTPException(400, "Invalid filename")
-
-    if Path(original_filename).suffix.lower() != ".pdf":
-        raise HTTPException(400, "Only PDF invoices are supported")
-
-    content = await file.read(MAX_FILE_SIZE + 1)
-
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(413, "File size cannot exceed 10 MB")
-
-    if not content.startswith(b"%PDF-"):
-        raise HTTPException(400, "The uploaded file is not a valid PDF")
-
-    storage_key = f"{tenant_id}/{company_id}/{uuid4().hex}.pdf"
-    file_path = get_safe_file_path(storage_key)
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-
-    try:
-        file_path.write_bytes(content)
-
-        invoice = InvoiceDocument(
-            tenant_id=tenant_id,
-            company_id=company_id,
-            original_filename=original_filename,
-            storage_key=storage_key,
-            content_type="application/pdf",
-            file_size=len(content),
-            processing_status="UPLOADED",
-            ai_extraction_status="PENDING",
-            vendor_match_status="NOT_CHECKED",
-            automation_status="QUEUED",
-            validation_status="NOT_CHECKED"
-        )
-
-        db.add(invoice)
+async def upload(files: list[UploadFile] = File(...), scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Upload one or many invoices. Each file is accepted or rejected on its own."""
+    scope.require(*PREPARER_ROLES)
+    if len(files) > MAX_FILES_PER_UPLOAD:
+        raise HTTPException(400, f"Upload at most {MAX_FILES_PER_UPLOAD} files at a time")
+    accepted, rejected, seen = [], [], set()
+    for f in files:
+        name = (f.filename or "").replace("\\", "/").split("/")[-1][:255] or "invoice"
+        try:
+            ext = Path(name).suffix.lower()
+            if ext not in ALLOWED_EXT:
+                raise ValueError("Only PDF, PNG, JPG or TIFF files are accepted")
+            content = await f.read(MAX_FILE_SIZE + 1)
+            if not content:
+                raise ValueError("File is empty")
+            if len(content) > MAX_FILE_SIZE:
+                raise ValueError(f"File is larger than {MAX_FILE_SIZE // (1024 * 1024)} MB")
+            ctype = sniff_type(content)
+            if ctype is None or ctype != ALLOWED_EXT[ext]:
+                raise ValueError("File content does not match its extension")
+            pages = count_pages(content, ctype)
+            if pages > MAX_PAGES:
+                raise ValueError(f"{pages} pages: the limit is {MAX_PAGES}. Split the file.")
+            digest = hashlib.sha256(content).hexdigest()
+            if digest in seen:
+                raise ValueError("Same file selected twice in this upload")
+            existing = db.query(InvoiceDocument).filter(InvoiceDocument.company_id == scope.company_id,
+                                                        InvoiceDocument.file_hash == digest,
+                                                        InvoiceDocument.review_status != "DISCARDED").first()
+            if existing:
+                rejected.append({"filename": name, "reason": f"Already uploaded as #{existing.id}", "existing_id": existing.id})
+                continue
+            seen.add(digest)
+            key = f"{scope.tenant_id}/{scope.company_id}/{uuid4().hex}{ext}"
+            path = pipeline.file_path(key)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            doc = InvoiceDocument(tenant_id=scope.tenant_id, company_id=scope.company_id, original_filename=name,
+                                  storage_key=key, content_type=ctype, file_size=len(content), file_hash=digest,
+                                  page_count=pages, uploaded_by=scope.actor, automation_status="QUEUED",
+                                  processing_status="UPLOADED", review_status="PENDING")
+            db.add(doc)
+            db.commit()
+            db.refresh(doc)
+            accepted.append(doc)
+        except (ValueError, ExtractionError) as e:
+            rejected.append({"filename": name, "reason": str(e)})
+        finally:
+            await f.close()
+    if accepted:
+        audit(db, scope, "INVOICES_UPLOADED", "invoice_document", None, {"ids": [d.id for d in accepted]})
         db.commit()
-        db.refresh(invoice)
-
-        background_tasks.add_task(
-            process_invoice_pipeline,
-            invoice.id,
-            tenant_id,
-            company_id
-        )
-
-        return {
-            "message": "Invoice uploaded successfully. Automatic processing has been queued.",
-            "invoice": invoice_response(invoice)
-        }
-
-    except Exception:
-        db.rollback()
-
-        if file_path.exists():
-            file_path.unlink()
-
-        raise HTTPException(500, "Could not save invoice")
-
-    finally:
-        await file.close()
+    for d in accepted:
+        pipeline.enqueue(d.id)
+    for d in accepted:
+        db.refresh(d)
+    return {"accepted": [summary(d) for d in accepted], "rejected": rejected,
+            "ocr_available": tesseract_available()}
 
 
-
-# -----------------------------------------
-# LIST INVOICES
-# -----------------------------------------
+# ---------------------------------------------------------------- read
 
 @router.get("/")
-def list_invoices(
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoices = db.query(InvoiceDocument).filter(
-        InvoiceDocument.tenant_id == tenant_id,
-        InvoiceDocument.company_id == company_id
-    ).order_by(
-        InvoiceDocument.uploaded_at.desc()
-    ).all()
-
-    return [invoice_response(invoice) for invoice in invoices]
+def list_documents(status: Optional[str] = None, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    q = db.query(InvoiceDocument).filter(InvoiceDocument.company_id == scope.company_id)
+    if status:
+        q = q.filter(InvoiceDocument.review_status == status.upper())
+    return [summary(d) for d in q.order_by(InvoiceDocument.id.desc()).limit(500)]
 
 
-# -----------------------------------------
-# INVOICE DETAILS
-# -----------------------------------------
-
-@router.get("/{invoice_id}")
-def get_invoice(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    return invoice_response(invoice)
+@router.get("/ocr-status")
+def ocr_status(scope: Scope = Depends(get_scope)):
+    return {"tesseract_available": tesseract_available()}
 
 
-# -----------------------------------------
-# EXTRACT PDF TEXT
-# -----------------------------------------
+@router.get("/{doc_id}")
+def get_document(doc_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    d = _doc(db, scope, doc_id)
+    tpl = db.get(InvoiceVendorTemplate, d.template_id) if d.template_id else None
+    return {
+        **summary(d),
+        "fields": d.extracted_fields or {},
+        "validation": d.validation_results or {},
+        "vendor_match_message": d.vendor_match_message,
+        "pages": [{"n": p["n"], "method": p["method"], "note": p.get("note")} for p in (d.page_words or [])],
+        "masked": not can_see_unmasked(scope),
+        "sensitive_count": len(d.sensitive_boxes or []),
+        "template": {"id": tpl.id, "fields": sorted((tpl.zones or {}).keys()), "times_used": tpl.times_used} if tpl else None,
+        "reviewed_data": d.reviewed_data, "reviewed_by": d.reviewed_by, "discard_reason": d.discard_reason,
+    }
 
-@router.post("/{invoice_id}/extract")
-def extract_invoice_text(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
 
-    file_path = get_safe_file_path(invoice.storage_key)
+@router.get("/{doc_id}/file")
+def get_file(doc_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    if not can_see_unmasked(scope):
+        raise HTTPException(403, "Original file is restricted to finance roles; use the page preview")
+    d = _doc(db, scope, doc_id)
+    path = pipeline.file_path(d.storage_key)
+    if not path.is_file():
+        raise HTTPException(404, "File missing on server")
+    return FileResponse(path, media_type=d.content_type, filename=d.original_filename)
 
-    if not file_path.is_file():
-        raise HTTPException(404, "Invoice PDF file not found")
 
-    invoice.processing_status = "PROCESSING"
-    invoice.extraction_error = None
-    db.commit()
-
+@router.get("/{doc_id}/pages/{page_no}/image")
+def page_image(doc_id: int, page_no: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    d = _doc(db, scope, doc_id)
+    path = pipeline.file_path(d.storage_key)
+    if not path.is_file():
+        raise HTTPException(404, "File missing on server")
+    boxes = None
+    if not can_see_unmasked(scope):
+        boxes = [s["box"] for s in (d.sensitive_boxes or []) if s["page"] == page_no]
     try:
-        page_texts = []
-
-        with fitz.open(file_path) as pdf:
-            for page_number, page in enumerate(pdf, start=1):
-                text = page.get_text("text")
-                page_texts.append(
-                    f"--- Page {page_number} ---\n{text.strip()}"
-                )
-
-        extracted_text = "\n\n".join(page_texts).strip()
-
-        if not extracted_text:
-            invoice.processing_status = "NEEDS_OCR"
-            invoice.extracted_text = None
-            invoice.extracted_at = None
-            invoice.extraction_error = (
-                "No embedded text found. OCR is required for this PDF."
-            )
-        else:
-            invoice.extracted_text = extracted_text
-            invoice.extracted_at = datetime.utcnow()
-            invoice.processing_status = "EXTRACTED"
-            invoice.extraction_error = None
-
-        db.commit()
-        db.refresh(invoice)
-
-        return {
-            "message": "PDF extraction completed",
-            "invoice": invoice_response(invoice),
-            "extracted_text": invoice.extracted_text
-        }
-
-    except Exception as error:
-        db.rollback()
-
-        invoice = get_invoice_or_404(
-            db, invoice_id, tenant_id, company_id
-        )
-        invoice.processing_status = "FAILED"
-        invoice.extraction_error = str(error)[:2000]
-        db.commit()
-
-        raise HTTPException(500, "PDF text extraction failed")
+        png = render_page_png(path.read_bytes(), d.content_type, page_no, boxes)
+    except ExtractionError as e:
+        raise HTTPException(404, str(e))
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
 
-# -----------------------------------------
-# VIEW EXTRACTED TEXT
-# -----------------------------------------
-
-@router.get("/{invoice_id}/text")
-def get_extracted_text(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    return {
-        "id": invoice.id,
-        "original_filename": invoice.original_filename,
-        "processing_status": invoice.processing_status,
-        "extracted_text": invoice.extracted_text,
-        "extracted_at": invoice.extracted_at,
-        "extraction_error": invoice.extraction_error
-    }
+@router.get("/{doc_id}/text")
+def get_text(doc_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    d = _doc(db, scope, doc_id)
+    return {"id": d.id, "text": d.extracted_text or "", "masked": True}
 
 
-# -----------------------------------------
-# AI STRUCTURED INVOICE EXTRACTION
-# -----------------------------------------
+# ---------------------------------------------------------------- actions
 
-@router.post("/{invoice_id}/ai-extract")
-def ai_extract_invoice(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    if not invoice.extracted_text:
-        raise HTTPException(
-            400, "Extract PDF text before running AI extraction"
-        )
-
-    api_key = os.getenv("GROQ_API_KEY")
-
-    if not api_key:
-        raise HTTPException(500, "GROQ_API_KEY is not configured")
-
-    invoice.ai_extraction_status = "PROCESSING"
-    invoice.ai_extraction_error = None
+@router.post("/{doc_id}/reprocess")
+def reprocess(doc_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    scope.require(*PREPARER_ROLES)
+    d = _doc(db, scope, doc_id)
+    if d.review_status != "PENDING":
+        raise HTTPException(409, f"Invoice is {d.review_status}")
+    if d.automation_status == "PROCESSING":
+        raise HTTPException(409, "Already processing")
+    d.automation_status, d.automation_error = "QUEUED", None
     db.commit()
-
-    try:
-        client = Groq(api_key=api_key)
-
-        response = client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": """
-You are an expert invoice data extraction assistant.
-
-Extract information only from the supplied invoice text.
-
-Rules:
-1. Never invent or assume invoice information.
-2. If a field is missing, return null.
-3. Return monetary values and quantities as strings.
-4. Preserve original numeric values accurately.
-5. Dates must use YYYY-MM-DD format when identifiable.
-6. Do not calculate missing taxes or totals.
-7. Extract every visible invoice line item.
-8. Do not include bank account details.
-9. Return only information supported by the invoice.
-"""
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        "Extract the invoice information from this text:\n\n"
-                        + invoice.extracted_text[:50000]
-                    )
-                }
-            ],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "invoice_extraction",
-                    "strict": True,
-                    "schema": build_invoice_schema()
-                }
-            },
-            reasoning_effort="low",
-            max_completion_tokens=6000
-        )
-
-        result_text = response.choices[0].message.content
-
-        if not result_text:
-            raise ValueError("Groq returned an empty response")
-
-        extracted_data = json.loads(result_text)
-
-        invoice.ai_extracted_data = extracted_data
-        invoice.ai_extraction_status = "COMPLETED"
-        invoice.ai_extracted_at = datetime.utcnow()
-        invoice.ai_extraction_error = None
-        invoice.ai_extraction_model = GROQ_MODEL
-
-        # Previous vendor match is no longer valid after new extraction.
-        invoice.matched_vendor_id = None
-        invoice.vendor_match_status = "NOT_CHECKED"
-        invoice.vendor_match_method = None
-        invoice.vendor_match_message = None
-        invoice.vendor_matched_at = None
-
-        db.commit()
-        db.refresh(invoice)
-
-        return {
-            "message": "AI invoice extraction completed",
-            "invoice_id": invoice.id,
-            "ai_extraction_status": invoice.ai_extraction_status,
-            "ai_extraction_model": invoice.ai_extraction_model,
-            "ai_extracted_data": invoice.ai_extracted_data
-        }
-
-    except Exception:
-        db.rollback()
-
-        invoice = get_invoice_or_404(
-            db, invoice_id, tenant_id, company_id
-        )
-
-        invoice.ai_extraction_status = "FAILED"
-        invoice.ai_extraction_error = "AI invoice extraction failed"
-        invoice.ai_extracted_at = None
-
-        db.commit()
-
-        raise HTTPException(
-            500,
-            "AI invoice extraction failed. Check the invoice status for details."
-        )
-
-
-# -----------------------------------------
-# VIEW AI EXTRACTED DATA
-# -----------------------------------------
-
-@router.get("/{invoice_id}/ai-data")
-def get_ai_extracted_data(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    return {
-        "invoice_id": invoice.id,
-        "original_filename": invoice.original_filename,
-        "ai_extraction_status": invoice.ai_extraction_status,
-        "ai_extraction_model": invoice.ai_extraction_model,
-        "ai_extracted_at": invoice.ai_extracted_at,
-        "ai_extraction_error": invoice.ai_extraction_error,
-        "ai_extracted_data": invoice.ai_extracted_data
-    }
-
-
-# -----------------------------------------
-# MATCH INVOICE WITH EXISTING VENDOR
-# -----------------------------------------
-
-@router.post("/{invoice_id}/match-vendor")
-def match_invoice_vendor(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    if invoice.ai_extraction_status != "COMPLETED":
-        raise HTTPException(
-            400, "Complete AI extraction before vendor matching"
-        )
-
-    data = invoice.ai_extracted_data or {}
-
-    extracted_gstin = normalize_gstin(data.get("vendor_gstin"))
-    extracted_name = normalize_vendor_name(data.get("vendor_name"))
-
-    if not extracted_gstin and not extracted_name:
-        raise HTTPException(
-            400, "Invoice does not contain a vendor GSTIN or vendor name"
-        )
-
-    vendors = db.query(Vendor).filter(
-        Vendor.tenant_id == tenant_id,
-        Vendor.company_id == company_id
-    ).all()
-
-    matches = []
-    match_method = None
-
-    # Rule 1: GSTIN exact match has priority.
-    if extracted_gstin:
-        matches = [
-            vendor for vendor in vendors
-            if normalize_gstin(vendor.gstin) == extracted_gstin
-        ]
-        match_method = "GSTIN_EXACT"
-
-    # Rule 2: Name exact match only when GSTIN is absent.
-    elif extracted_name:
-        matches = [
-            vendor for vendor in vendors
-            if normalize_vendor_name(vendor.name) == extracted_name
-        ]
-        match_method = "NAME_EXACT"
-
-    if len(matches) == 1:
-        matched_vendor = matches[0]
-
-        invoice.matched_vendor_id = matched_vendor.id
-        invoice.vendor_match_status = "MATCHED"
-        invoice.vendor_match_method = match_method
-        invoice.vendor_match_message = (
-            f"Matched with existing vendor: {matched_vendor.name}"
-        )
-
-    elif len(matches) > 1:
-        invoice.matched_vendor_id = None
-        invoice.vendor_match_status = "REVIEW_REQUIRED"
-        invoice.vendor_match_method = match_method
-        invoice.vendor_match_message = (
-            f"{len(matches)} vendors matched. Manual review required."
-        )
-
-    else:
-        invoice.matched_vendor_id = None
-        invoice.vendor_match_status = "NOT_MATCHED"
-        invoice.vendor_match_method = match_method
-        invoice.vendor_match_message = (
-            "No exact vendor match found. Review or create vendor manually."
-        )
-
-    invoice.vendor_matched_at = datetime.utcnow()
-
-    db.commit()
-    db.refresh(invoice)
-
-    return {
-        "message": "Vendor matching completed",
-        "invoice_id": invoice.id,
-        "vendor_match_status": invoice.vendor_match_status,
-        "vendor_match_method": invoice.vendor_match_method,
-        "vendor_match_message": invoice.vendor_match_message,
-        "matched_vendor": (
-            {
-                "id": matches[0].id,
-                "name": matches[0].name,
-                "gstin": matches[0].gstin
-            }
-            if len(matches) == 1 else None
-        ),
-        "possible_matches": [
-            {
-                "id": vendor.id,
-                "name": vendor.name,
-                "gstin": vendor.gstin
-            }
-            for vendor in matches
-        ]
-    }
-
-
-# -----------------------------------------
-# VIEW VENDOR MATCH RESULT
-# -----------------------------------------
-
-@router.get("/{invoice_id}/vendor-match")
-def get_vendor_match(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    matched_vendor = None
-
-    if invoice.matched_vendor_id:
-        vendor = db.query(Vendor).filter(
-            Vendor.id == invoice.matched_vendor_id,
-            Vendor.tenant_id == tenant_id,
-            Vendor.company_id == company_id
-        ).first()
-
-        if vendor:
-            matched_vendor = {
-                "id": vendor.id,
-                "name": vendor.name,
-                "gstin": vendor.gstin
-            }
-
-    return {
-        "invoice_id": invoice.id,
-        "vendor_match_status": invoice.vendor_match_status,
-        "vendor_match_method": invoice.vendor_match_method,
-        "vendor_match_message": invoice.vendor_match_message,
-        "vendor_matched_at": invoice.vendor_matched_at,
-        "matched_vendor": matched_vendor
-    }
-
-
-# -----------------------------------------
-# VIEW / DOWNLOAD PDF
-# -----------------------------------------
-
-@router.get("/{invoice_id}/file")
-def get_invoice_file(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    file_path = get_safe_file_path(invoice.storage_key)
-
-    if not file_path.is_file():
-        raise HTTPException(404, "Invoice file not found")
-
-    return FileResponse(
-        path=file_path,
-        media_type="application/pdf",
-        filename=invoice.original_filename
-    )
-
-
-# -----------------------------------------
-# ACCOUNTANT REVIEW
-# -----------------------------------------
-
-@router.get("/{invoice_id}/review")
-def get_invoice_review(
-    invoice_id: int,
-    tenant_id: int,
-    company_id: int,
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    if invoice.ai_extraction_status != "COMPLETED":
-        raise HTTPException(400, "Invoice AI processing is not complete")
-
-    return {
-        "invoice_id": invoice.id,
-        "review_status": invoice.review_status,
-        "ai_extracted_data": invoice.ai_extracted_data or {},
-        "reviewed_data": invoice.reviewed_data or invoice.ai_extracted_data or {},
-        "matched_vendor_id": invoice.matched_vendor_id,
-        "vendor_match_status": invoice.vendor_match_status,
-        "validation_status": invoice.validation_status,
-        "validation_results": invoice.validation_results,
-        "approved_vendor_bill_id": invoice.approved_vendor_bill_id
-    }
-
-
-# -----------------------------------------
-# SAVE ACCOUNTANT CORRECTIONS
-# -----------------------------------------
-
-@router.put("/{invoice_id}/review")
-def save_invoice_review(
-    invoice_id: int,
-    data: dict,
-    tenant_id: int,
-    company_id: int,
-    scope: Scope = Depends(get_scope),
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    if invoice.approved_vendor_bill_id:
-        raise HTTPException(400, "This invoice has already been approved")
-
-    if invoice.ai_extraction_status != "COMPLETED":
-        raise HTTPException(400, "AI extraction must be completed first")
-
-    reviewed_data = data.get("reviewed_data")
-    vendor_id = data.get("vendor_id")
-    reviewed_by = scope.actor
-
-    if not isinstance(reviewed_data, dict):
-        raise HTTPException(400, "reviewed_data must be an object")
-
-    # Verify selected vendor belongs to this tenant and company.
-    vendor = db.query(Vendor).filter(
-        Vendor.id == vendor_id,
-        Vendor.tenant_id == tenant_id,
-        Vendor.company_id == company_id
-    ).first()
-
+    pipeline.enqueue(d.id)
+    db.refresh(d)
+    return summary(d)
+
+
+class ZoneIn(BaseModel):
+    field: str
+    page: int = Field(ge=1)
+    box: list[float] = Field(min_length=4, max_length=4)
+
+
+@router.post("/{doc_id}/zone-read")
+def zone_read(doc_id: int, data: ZoneIn, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """User drew a box on the page: read just that area for one field."""
+    scope.require(*PREPARER_ROLES)
+    if data.field not in TEMPLATE_FIELDS:
+        raise HTTPException(422, "Unknown field")
+    d = _doc(db, scope, doc_id)
+    x0, y0, x1, y1 = data.box
+    box = [max(0, min(x0, x1)), max(0, min(y0, y1)), min(1, max(x0, x1)), min(1, max(y0, y1))]
+    value, raw = read_zone(d.page_words or [], data.page, box, data.field)
+    n = len(d.page_words or [])
+    ref = "first" if data.page == 1 else "last" if data.page == n else data.page
+    return {"field": data.field, "value": None if value is None else str(value), "text": raw, "zone": {"page": ref, "box": box}}
+
+
+class BillFromInvoice(BaseModel):
+    vendor_id: int
+    bill_number: str = Field(min_length=1, max_length=100)
+    bill_date: date
+    due_date: date
+    description: Optional[str] = None
+    subtotal: Decimal = Field(gt=0)
+    cgst_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    sgst_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    igst_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    cess_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    round_off: Decimal = Field(default=Decimal("0"), ge=Decimal("-1"), le=Decimal("1"))
+    currency: str = "INR"
+    zones: dict = Field(default_factory=dict)     # boxes the user drew: {field: {page, box}}
+
+
+@router.post("/{doc_id}/create-bill", status_code=201)
+def create_bill(doc_id: int, data: BillFromInvoice, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Save the reviewed form as a vendor bill. Posting to the books is a separate,
+    maker-checker step in Bills → Books."""
+    scope.require(*PREPARER_ROLES)
+    d = db.query(InvoiceDocument).filter(InvoiceDocument.id == doc_id, InvoiceDocument.company_id == scope.company_id).with_for_update().first()
+    if not d:
+        raise HTTPException(404, "Invoice not found")
+    if d.review_status == "BILL_CREATED":
+        raise HTTPException(409, f"Bill already created (#{d.approved_vendor_bill_id})")
+    if d.review_status == "DISCARDED":
+        raise HTTPException(409, "Invoice was discarded")
+    if d.automation_status in ("QUEUED", "PROCESSING"):
+        raise HTTPException(409, "Still reading this invoice; wait a moment")
+    vendor = db.query(Vendor).filter(Vendor.id == data.vendor_id, Vendor.company_id == scope.company_id).first()
     if not vendor:
-        raise HTTPException(400, "Select a valid vendor")
-
-    reviewed_data = dict(reviewed_data)
-    reviewed_data["vendor_id"] = vendor.id
-
-    invoice.reviewed_data = reviewed_data
-    invoice.reviewed_by = str(reviewed_by)[:150]
-    invoice.reviewed_at = datetime.utcnow()
-    invoice.review_status = "READY_FOR_APPROVAL"
-    invoice.matched_vendor_id = vendor.id
-    invoice.vendor_match_status = "MATCHED"
-    invoice.vendor_match_method = "ACCOUNTANT_SELECTED"
-    invoice.vendor_match_message = f"Selected by accountant: {vendor.name}"
-    invoice.vendor_matched_at = datetime.utcnow()
-
-    db.commit()
-    db.refresh(invoice)
-
-    return {
-        "message": "Invoice review saved",
-        "invoice_id": invoice.id,
-        "review_status": invoice.review_status,
-        "vendor_id": vendor.id,
-        "vendor_name": vendor.name
-    }
-
-
-# -----------------------------------------
-# APPROVE INVOICE AND CREATE AP BILL
-# -----------------------------------------
-
-@router.post("/{invoice_id}/approve")
-def approve_invoice(
-    invoice_id: int,
-    data: dict,
-    tenant_id: int,
-    company_id: int,
-    scope: Scope = Depends(get_scope),
-    db: Session = Depends(get_db)
-):
-    invoice = get_invoice_or_404(
-        db, invoice_id, tenant_id, company_id
-    )
-
-    if invoice.reviewed_by and invoice.reviewed_by == scope.actor and not invoice.approved_vendor_bill_id:
-        raise HTTPException(403, "Maker-checker: the reviewer cannot also approve this bill")
-
-    # Prevent repeated approval.
-    if invoice.approved_vendor_bill_id:
-        return {
-            "message": "Invoice has already been approved",
-            "bill_id": invoice.approved_vendor_bill_id
-        }
-
-    if invoice.review_status != "READY_FOR_APPROVAL":
-        raise HTTPException(400, "Save accountant review before approval")
-
-    reviewed = invoice.reviewed_data or {}
-
-    vendor_id = reviewed.get("vendor_id")
-    vendor = db.query(Vendor).filter(
-        Vendor.id == vendor_id,
-        Vendor.tenant_id == tenant_id,
-        Vendor.company_id == company_id
-    ).first()
-
-    if not vendor:
-        raise HTTPException(400, "A valid vendor must be selected")
-
-    # Required fields must be supplied by AI or accountant.
-    required_fields = [
-        "invoice_number",
-        "invoice_date",
-        "due_date",
-        "taxable_amount",
-        "total_tax",
-        "grand_total"
-    ]
-
-    missing = [
-        field for field in required_fields
-        if reviewed.get(field) is None
-        or str(reviewed.get(field)).strip() == ""
-    ]
-
-    if missing:
-        raise HTTPException(
-            400,
-            detail=f"Complete these fields before approval: {', '.join(missing)}"
-        )
-
-    try:
-        bill_date = date.fromisoformat(str(reviewed["invoice_date"]))
-        due_date = date.fromisoformat(str(reviewed["due_date"]))
-
-        subtotal = Decimal(str(reviewed["taxable_amount"]).replace(",", "").replace("₹", "").strip())
-        tax_amount = Decimal(str(reviewed["total_tax"]).replace(",", "").replace("₹", "").strip())
-        grand_total = Decimal(str(reviewed["grand_total"]).replace(",", "").replace("₹", "").strip())
-
-    except (ValueError, TypeError, InvalidOperation):
-        raise HTTPException(400, "Invalid date or amount in reviewed invoice")
-
-    if due_date < bill_date:
-        raise HTTPException(400, "Due date cannot be before invoice date")
-
-    if subtotal < 0 or tax_amount < 0 or grand_total <= 0:
-        raise HTTPException(400, "Invoice amounts must be valid positive amounts")
-
-    if abs((subtotal + tax_amount) - grand_total) > Decimal("0.02"):
-        raise HTTPException(
-            400,
-            "Taxable amount + total tax does not equal grand total. Correct the values before approval."
-        )
-
-    bill_number = str(reviewed["invoice_number"]).strip()
-
-    existing = db.query(VendorBill).filter(
-        VendorBill.tenant_id == tenant_id,
-        VendorBill.company_id == company_id,
-        VendorBill.vendor_id == vendor.id,
-        VendorBill.bill_number == bill_number
-    ).first()
-
-    if existing:
-        raise HTTPException(
-            409,
-            "A bill with this number already exists for this vendor"
-        )
-
-    currency = str(reviewed.get("currency") or "INR").upper().strip()
+        raise HTTPException(422, "Select a valid vendor")
+    if data.due_date < data.bill_date:
+        raise HTTPException(422, "Due date cannot be before bill date")
+    if data.bill_date > date.today():
+        raise HTTPException(422, "Bill date is in the future")
+    if data.igst_amount and (data.cgst_amount or data.sgst_amount):
+        raise HTTPException(422, "Use either IGST or CGST+SGST, not both")
+    if data.cgst_amount != data.sgst_amount:
+        raise HTTPException(422, "CGST and SGST must be equal")
+    currency = data.currency.upper().strip()
     if len(currency) != 3:
-        raise HTTPException(400, "Currency must be a 3-letter code")
+        raise HTTPException(422, "Currency must be a 3-letter code")
+    bill_no = data.bill_number.strip()
+    if db.query(VendorBill).filter(VendorBill.company_id == scope.company_id, VendorBill.vendor_id == vendor.id,
+                                   VendorBill.bill_number == bill_no).first():
+        raise HTTPException(409, f"Bill {bill_no} already exists for {vendor.name}")
 
-    bill = VendorBill(
-        tenant_id=tenant_id,
-        company_id=company_id,
-        vendor_id=vendor.id,
-        bill_number=bill_number,
-        bill_date=bill_date,
-        due_date=due_date,
-        description=(
-            str(reviewed.get("description") or "").strip()
-            or f"Invoice {bill_number}"
-        ),
-        subtotal=subtotal,
-        tax_amount=tax_amount,
-        total_amount=subtotal + tax_amount,
-        currency=currency,
-        status="APPROVED"
-    )
+    tax = data.cgst_amount + data.sgst_amount + data.igst_amount + data.cess_amount
+    total = data.subtotal + tax + data.round_off
+    bill = VendorBill(tenant_id=scope.tenant_id, company_id=scope.company_id, vendor_id=vendor.id, bill_number=bill_no,
+                      bill_date=data.bill_date, due_date=data.due_date,
+                      description=(data.description or "").strip() or f"Invoice {bill_no} ({d.original_filename})",
+                      subtotal=data.subtotal, tax_amount=tax, total_amount=total, currency=currency, status="APPROVED")
+    db.add(bill)
+    db.flush()
 
-    try:
-        db.add(bill)
-        db.flush()
+    reviewed = data.model_dump(mode="json", exclude={"zones"})
+    extracted = d.extracted_fields or {}
+    def _same(a, b):
+        if a in (None, ""):
+            return True                      # nothing was extracted: user typed it, not a correction
+        try:
+            return Decimal(str(a)) == Decimal(str(b))
+        except Exception:
+            return str(a).strip() == str(b).strip()
+    corrected = sorted(k for k, k2 in [("bill_number", "invoice_number"), ("bill_date", "invoice_date"), ("due_date", "due_date"),
+                                        ("subtotal", "taxable_amount"), ("cgst_amount", "cgst_amount"), ("sgst_amount", "sgst_amount"),
+                                        ("igst_amount", "igst_amount")]
+                       if not _same((extracted.get(k2) or {}).get("value"), reviewed[k]))
+    d.reviewed_data = {**reviewed, "corrected_fields": corrected}
+    d.reviewed_by, d.reviewed_at = scope.actor, datetime.utcnow()
+    d.review_status, d.approved_by, d.approved_at, d.approved_vendor_bill_id = "BILL_CREATED", scope.actor, datetime.utcnow(), bill.id
+    d.matched_vendor_id, d.vendor_match_status = vendor.id, "MATCHED"
 
-        invoice.review_status = "APPROVED"
-        invoice.approved_by = scope.actor
-        invoice.approved_at = datetime.utcnow()
-        invoice.approved_vendor_bill_id = bill.id
+    # learn this vendor's layout for next time (zone template)
+    if d.page_words:
+        tpl = db.query(InvoiceVendorTemplate).filter(InvoiceVendorTemplate.company_id == scope.company_id,
+                                                     InvoiceVendorTemplate.vendor_id == vendor.id).first()
+        confirmed = {"invoice_number": bill_no, "invoice_date": data.bill_date, "taxable_amount": data.subtotal,
+                     "cgst_amount": data.cgst_amount, "sgst_amount": data.sgst_amount, "igst_amount": data.igst_amount,
+                     "grand_total": total}
+        zones = learn_zones(d.page_words, confirmed, tpl.zones if tpl else {}, data.zones)
+        if zones:
+            if not tpl:
+                tpl = InvoiceVendorTemplate(tenant_id=scope.tenant_id, company_id=scope.company_id, vendor_id=vendor.id, zones={})
+                db.add(tpl)
+            tpl.zones, tpl.updated_by = zones, scope.actor
+    audit(db, scope, "VENDOR_BILL_FROM_INVOICE", "vendor_bill", bill.id,
+          {"invoice_document_id": d.id, "corrected_fields": corrected, "total": str(total)})
+    db.commit()
+    return {"bill_id": bill.id, "bill_number": bill.bill_number, "total_amount": str(bill.total_amount),
+            "corrected_fields": corrected, "invoice": summary(d)}
 
+
+class DiscardIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/{doc_id}/discard")
+def discard(doc_id: int, data: DiscardIn, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    scope.require(*PREPARER_ROLES)
+    d = _doc(db, scope, doc_id)
+    if d.review_status == "BILL_CREATED":
+        raise HTTPException(409, "A bill was already created from this invoice; cancel the bill instead")
+    d.review_status, d.discard_reason = "DISCARDED", data.reason
+    audit(db, scope, "INVOICE_DISCARDED", "invoice_document", d.id, {"reason": data.reason})
+    db.commit()
+    return summary(d)
+
+
+@router.delete("/templates/{vendor_id}")
+def reset_template(vendor_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Forget a vendor's learned layout (e.g. vendor changed their invoice design)."""
+    scope.require("FINANCE_REVIEWER", "ACCOUNTS")
+    tpl = db.query(InvoiceVendorTemplate).filter(InvoiceVendorTemplate.company_id == scope.company_id,
+                                                 InvoiceVendorTemplate.vendor_id == vendor_id).first()
+    if tpl:
+        db.query(InvoiceDocument).filter(InvoiceDocument.template_id == tpl.id).update({"template_id": None})
+        db.delete(tpl)
+        audit(db, scope, "INVOICE_TEMPLATE_RESET", "vendor", vendor_id)
         db.commit()
-        db.refresh(bill)
-
-    except Exception:
-        db.rollback()
-        raise HTTPException(500, "Could not approve invoice and create vendor bill")
-
-    return {
-        "message": "Invoice approved and vendor bill created",
-        "invoice_id": invoice.id,
-        "bill_id": bill.id,
-        "bill_number": bill.bill_number,
-        "total_amount": str(bill.total_amount)
-    }
+    return {"ok": True}

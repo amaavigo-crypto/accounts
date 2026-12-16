@@ -6,7 +6,8 @@ python-dotenv
 email-validator
 python-multipart
 pymupdf
-groq
+pytesseract>=0.3.10
+pillow
 reportlab
 apscheduler>=3.10,<4.0
 pyjwt>=2.8

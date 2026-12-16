@@ -130,6 +130,13 @@ def approve(request_id: int, scope: Scope = Depends(get_scope), db: Session = De
                           party_id=bill.vendor_id, party_ledger_name=party, bill_reference=bill.bill_number, bill_type="NEW"))
         if req.tds_amount:
             lines.append(Line(account_id=account_by_role(db, scope, "TDS_PAYABLE").id, credit=req.tds_amount, memo=f"TDS {req.tds_section}"))
+        round_off = money(bill.total_amount) - money(bill.subtotal) - money(bill.tax_amount)
+        if round_off:
+            if abs(round_off) > 1:
+                raise HTTPException(status_code=422, detail=f"Bill total differs from subtotal + tax by {round_off}; fix the bill")
+            ro = account_by_role(db, scope, "ROUND_OFF").id
+            lines.append(Line(account_id=ro, debit=round_off, memo="Round off") if round_off > 0
+                         else Line(account_id=ro, credit=-round_off, memo="Round off"))
         entry = build_journal(db, scope, entry_date=bill.bill_date, lines=lines, voucher_type="Purchase", source_type="VENDOR_BILL",
                               source_id=bill.id, source_reference=bill.bill_number, idempotency_key=f"VENDOR_BILL:{bill.id}",
                               narration=f"Vendor bill {bill.bill_number}", status="APPROVED", approved_by=scope.actor)

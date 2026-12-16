@@ -23,7 +23,7 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 | FIN-011 / AR-014 | Credit notes | ✅ | proportional tax, limits, GST time-limit flag. Debit notes / refunds ⬜ |
 | AR-016 | Disputes | ⬜ | |
 | FIN-012 | Purchase authorization | ⬜ | |
-| FIN-013 | AI vendor bill processing | 🟡 | pre-existing Groq extraction; now posts via AP posting |
+| FIN-013 | Vendor bill processing | ✅ | No AI. Multi-file upload (PDF/PNG/JPG/TIFF, 50 pages), PyMuPDF text + Tesseract OCR, rule-based fields with GSTIN checksum and arithmetic reconciliation, per-vendor zone templates (drawn + learned), masking of PAN/bank/IFSC/Aadhaar for non-finance roles, review form → vendor bill; posting via Bills → Books |
 | FIN-014 | Accounts payable | ✅ | `payables_posting`: bill + payment journals with input GST and TDS payable |
 | FIN-015 | Employee reimbursements | ⬜ | |
 | FIN-016 | Bank reconciliation | ✅ | CSV import, dedupe, deterministic suggestions, reviewer confirm. Bank API ⬜ |
