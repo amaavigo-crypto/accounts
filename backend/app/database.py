@@ -11,6 +11,12 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL is missing from .env")
 
+# Accept connection strings exactly as Neon/Supabase print them (postgres:// or postgresql://).
+for _prefix in ("postgres://", "postgresql://"):
+    if DATABASE_URL.startswith(_prefix):
+        DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len(_prefix):]
+        break
+
 # Neon/Supabase drop idle connections: pre-ping + recycle + TCP keepalives keep the pool healthy.
 _connect_args = {}
 if DATABASE_URL.startswith("postgresql") and "host=/" not in DATABASE_URL:
