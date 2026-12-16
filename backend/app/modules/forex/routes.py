@@ -12,7 +12,7 @@ from app.core.money import ZERO, money
 from app.database import get_db
 from app.modules.accounts_receivable.models import ARInvoice
 from app.modules.forex.models import ExchangeRate, ForexRemittance
-from app.modules.forex.services import book_value_for, rate_on, settled_book_value
+from app.modules.forex.services import book_value_for, carrying_value, rate_on
 from app.modules.foundation.services import (
     account_by_role, check_approval, ensure_period_open, get_company, next_number, now, scoped_account,
 )
@@ -108,7 +108,7 @@ def _open_foreign(db, scope, client_id=None):
 def open_invoices(client_id: Optional[int] = None, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
     out = []
     for ar, ti in _open_foreign(db, scope, client_id):
-        base_left = money(ti.grand_total_base) - settled_book_value(db, ar.id)
+        base_left = carrying_value(db, ar, ti)
         out.append({"ar_invoice_id": ar.id, "invoice_number": ar.invoice_number, "client_id": ar.client_id, "client_name": ar.client_name,
                     "currency": ar.currency, "invoice_date": ar.invoice_date, "due_date": ar.due_date,
                     "outstanding_foreign": ar.outstanding_amount, "booked_rate": ti.exchange_rate, "carrying_inr": base_left})
@@ -249,7 +249,7 @@ def revaluation(as_of: date, scope: Scope = Depends(get_scope), db: Session = De
     for ar, ti in _open_foreign(db, scope):
         if ar.invoice_date > as_of:
             continue
-        carrying = money(ti.grand_total_base) - settled_book_value(db, ar.id)
+        carrying = carrying_value(db, ar, ti)
         rate = rate_on(db, scope.company_id, ar.currency, as_of)
         row = {"invoice_number": ar.invoice_number, "client_name": ar.client_name, "currency": ar.currency,
                "outstanding_foreign": ar.outstanding_amount, "carrying_inr": carrying, "closing_rate": rate}

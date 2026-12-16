@@ -81,7 +81,7 @@ Put Caddy/nginx with HTTPS in front of port 8000. Back up the `pgdata` volume (e
 ## Tests
 
 ```bash
-cd backend && pytest        # needs a Postgres test DB: DATABASE_URL=...accounts_test
+cd backend && python -m pytest        # needs a Postgres test DB: DATABASE_URL=...accounts_test
 ```
 Covers the document's UAT items: CGST/SGST and IGST invoices, export under LUT, one billing event → one invoice,
 maker-checker, missing tax rule, e-invoice IRN gate, credit notes, TDS receipts, partial/over-allocation,

@@ -23,7 +23,7 @@ class BillPostingRequest(Base):
     tds_amount = Column(Numeric(14, 2), nullable=False, default=0)
     tds_section = Column(String(40))
     cost_centre = Column(String(100))
-    status = Column(String(20), nullable=False, default="PENDING_APPROVAL")  # PENDING_APPROVAL / POSTED / REJECTED
+    status = Column(String(20), nullable=False, default="PENDING_APPROVAL")  # PENDING_APPROVAL / POSTED / REJECTED / REVERSED
     notes = Column(Text)
     journal_id = Column(Integer, ForeignKey("journal_entries.id"))
     created_by = Column(String(150), nullable=False)

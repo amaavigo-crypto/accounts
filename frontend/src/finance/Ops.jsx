@@ -9,7 +9,7 @@ export function PayablesPosting() {
   const accounts = useLoad(() => get("/api/foundation/accounts"));
   const [form, setForm] = useState(null);
   const act = useAction(async () => { await bills.reload(); await reqs.reload(); });
-  const requested = new Set((reqs.data || []).filter((r) => r.kind === "BILL" && r.status !== "REJECTED").map((r) => r.vendor_bill_id));
+  const requested = new Set((reqs.data || []).filter((r) => r.kind === "BILL" && !["REJECTED", "REVERSED"].includes(r.status)).map((r) => r.vendor_bill_id));
   const debitAccounts = (accounts.data || []).filter((a) => ["EXPENSE", "ASSET"].includes(a.account_type) && !a.system_role && !a.is_bank);
   const banks = (accounts.data || []).filter((a) => a.is_bank);
   const payBill = async (bill) => {

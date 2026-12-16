@@ -93,6 +93,13 @@ def legacy_guard(request: Request, scope: Scope = Depends(get_scope)):
     return scope
 
 
+def payables_guard(request: Request, scope: Scope = Depends(legacy_guard)):
+    """Vendors, vendor bills and payments: everyone in the company can read, only finance roles can change."""
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        scope.require("ACCOUNTS", "FINANCE_REVIEWER", "APPROVER")
+    return scope
+
+
 def require_roles(*roles: str):
     def checker(scope: Scope = Depends(get_scope)) -> Scope:
         scope.require(*roles)

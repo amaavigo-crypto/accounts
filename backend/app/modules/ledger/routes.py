@@ -14,6 +14,7 @@ from app.modules.foundation.models import FinancialPeriod
 from app.modules.foundation.services import account_by_role, now
 from app.modules.ledger import reports
 from app.modules.ledger.models import JournalEntry, JournalLine
+from app.modules.ledger.reversals import check_reversible, undo_source
 from app.modules.ledger.services import Line, approve_journal, build_journal, reverse_journal, serialize_journal
 
 router = APIRouter(prefix="/api/ledger", tags=["Bookkeeping"])
@@ -163,9 +164,10 @@ def reverse(journal_id: int, data: ReverseIn, scope: Scope = Depends(require_rol
     e = db.query(JournalEntry).filter(JournalEntry.id == journal_id, JournalEntry.company_id == scope.company_id).with_for_update().first()
     if not e:
         raise HTTPException(status_code=404, detail="Journal not found")
-    if e.source_type in {"TAX_INVOICE", "RECEIPT", "CREDIT_NOTE"}:
-        raise HTTPException(status_code=409, detail="Correct this through the source document (credit note / receipt reversal), not a raw journal reversal")
+    if not e.reversal_of_id:      # reversals get their own message from reverse_journal
+        check_reversible(e)
     rev = reverse_journal(db, scope, e, data.reversal_date, data.reason)
+    undo_source(db, scope, e)
     db.commit()
     return serialize_journal(_get(db, scope, rev.id))
 

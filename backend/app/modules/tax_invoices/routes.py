@@ -8,6 +8,7 @@ from app.core.audit import audit
 from app.core.deps import Scope, get_scope, require_roles
 from app.database import get_db
 from app.modules.foundation.services import get_company
+from app.modules.revenue_ops.services import release_milestones
 from app.modules.tax_invoices import pdf, services
 from app.modules.tax_invoices.models import CreditNote, TaxInvoice
 from app.modules.tax_invoices.schemas import CreditNoteCreate, IrnIn, RejectIn, TaxInvoiceCreate
@@ -73,6 +74,7 @@ def delete_draft(invoice_id: int, scope: Scope = Depends(require_roles(*PREPARER
     inv = _get(db, scope, invoice_id, lock=True)
     if inv.status != "DRAFT":
         raise HTTPException(status_code=409, detail="Only drafts can be deleted; issued invoices need a credit note")
+    release_milestones(db, scope, inv.id)
     audit(db, scope, "TAX_INVOICE_DRAFT_DELETED", "tax_invoice", inv.id)
     db.delete(inv)
     db.commit()

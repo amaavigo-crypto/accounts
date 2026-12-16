@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import models_registry  # noqa: F401  registers all SQLAlchemy models
 from app.core.config import settings
-from app.core.deps import legacy_guard
+from app.core.deps import legacy_guard, payables_guard
 from app.database import test_database_connection
 
 from app.core.auth_routes import router as auth_router
@@ -47,7 +47,9 @@ app.add_middleware(
 )
 
 # Pre-existing modules: now authenticated and company-scoped.
-for legacy in (payables_router, vendors_router, invoices_router, clients_router, proforma_router, receivables_router):
+for payables in (payables_router, vendors_router):
+    app.include_router(payables, dependencies=[Depends(payables_guard)])
+for legacy in (invoices_router, clients_router, proforma_router, receivables_router):
     app.include_router(legacy, dependencies=[Depends(legacy_guard)])
 
 for router in (auth_router, governance_router, foundation_router, ledger_router, tally_router,

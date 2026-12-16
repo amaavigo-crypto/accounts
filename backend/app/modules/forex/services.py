@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.core.money import ZERO, money
 from app.modules.forex.models import ExchangeRate, ForexRemittance
+from app.modules.ledger.models import JournalEntry, JournalLine
+from app.modules.tax_invoices.models import CreditNote
 
 RATE_MAX_AGE_DAYS = 10
 
@@ -23,10 +25,24 @@ def settled_book_value(db: Session, ar_invoice_id: int) -> Decimal:
     return sum((r.book_value for r in rows), ZERO)
 
 
+def credited_book_value(db: Session, tax_invoice) -> Decimal:
+    """INR that issued credit notes took off this receivable. Read from their journals, because any part that
+    exceeded the open balance went to customer advances instead."""
+    rows = db.query(JournalLine.credit).join(JournalEntry, JournalEntry.id == JournalLine.entry_id).join(
+        CreditNote, CreditNote.journal_id == JournalEntry.id).filter(
+        CreditNote.tax_invoice_id == tax_invoice.id, CreditNote.status == "ISSUED",
+        JournalLine.party_type == "CLIENT", JournalLine.bill_type == "AGAINST").all()
+    return sum((credit for (credit,) in rows), ZERO)
+
+
+def carrying_value(db: Session, ar, tax_invoice) -> Decimal:
+    """INR still on the books for this receivable: invoiced less credit notes less settled."""
+    return money(tax_invoice.grand_total_base) - credited_book_value(db, tax_invoice) - settled_book_value(db, ar.id)
+
+
 def book_value_for(db: Session, ar, tax_invoice, foreign_amount: Decimal) -> Decimal:
     """INR carrying value of the part of the receivable being settled. The final settlement takes the whole
     remaining INR balance so no rounding residue is left on the books."""
-    remaining_base = money(tax_invoice.grand_total_base) - settled_book_value(db, ar.id)
     if money(foreign_amount) == money(ar.outstanding_amount):
-        return remaining_base
+        return carrying_value(db, ar, tax_invoice)
     return money(Decimal(foreign_amount) * Decimal(tax_invoice.exchange_rate))
