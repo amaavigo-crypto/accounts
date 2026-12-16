@@ -8,13 +8,20 @@ const emptyLine = () => ({ service_item_id: "", description: "", quantity: "1", 
 export function TaxInvoices() {
   const list = useLoad(() => get("/api/tax-invoices"));
   const clients = useLoad(() => get("/api/clients/", { status: "ACTIVE" }));
-  const services = useLoad(() => get("/api/foundation/services"));
   const act = useAction(() => list.reload());
   const [form, setForm] = useState(null);
   const [cn, setCn] = useState(null);
+  const on = form?.invoice_date || today();
+  // Services carry the CA-approved GST rate for the invoice date.
+  const services = useLoad(() => get("/api/foundation/services", { on }), [on]);
+  const svcById = (id) => services.data?.find((s) => s.id === Number(id));
+  const pickService = (i, id) => {
+    const s = svcById(id);
+    setLine(i, { service_item_id: id, description: s ? s.name : "", unit_price: s?.default_rate != null ? String(s.default_rate) : "" });
+  };
 
   const startNew = () => setForm({ client_id: "", invoice_date: today(), due_date: "", currency: "INR", exchange_rate: "1", po_reference: "", notes: "", billing_event_key: `INV-${Date.now().toString(36).toUpperCase()}`, lines: [emptyLine()] });
-  const setLine = (i, k, v) => setForm({ ...form, lines: form.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) });
+  const setLine = (i, k, v) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...(typeof k === "object" ? k : { [k]: v }) } : l)) }));
   const save = () => act.run(async () => {
     await post("/api/tax-invoices", { ...form, due_date: form.due_date || null, lines: form.lines.map((l) => ({ ...l, service_item_id: Number(l.service_item_id), description: l.description || null })) });
     setForm(null);
@@ -47,10 +54,16 @@ export function TaxInvoices() {
             <Field label="Currency"><input value={form.currency} maxLength={3} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></Field>
             {form.currency !== "INR" && <Field label="Exchange rate to INR"><input value={form.exchange_rate} onChange={(e) => setForm({ ...form, exchange_rate: e.target.value })} /></Field>}
           </Grid>
-          {form.lines.map((l, i) => (
-            <Grid cols={6} key={i}>
+          {form.lines.map((l, i) => {
+            const s = svcById(l.service_item_id);
+            const gross = Number(l.quantity || 0) * Number(l.unit_price || 0);
+            const taxable = Math.max(gross - Number(l.discount || 0), 0);
+            const rate = s?.gst_rate != null ? Number(s.gst_rate) : null;
+            return (
+            <div key={i}>
+            <Grid cols={6}>
               <Field label="Service">
-                <select value={l.service_item_id} onChange={(e) => setLine(i, "service_item_id", e.target.value)}>
+                <select value={l.service_item_id} onChange={(e) => pickService(i, e.target.value)}>
                   <option value="">Select</option>
                   {services.data?.filter((s) => s.is_active && !form.lines.some((x, j) => j !== i && Number(x.service_item_id) === s.id)).map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name} ({s.gst_rule_code})</option>)}
                 </select>
@@ -61,7 +74,15 @@ export function TaxInvoices() {
               <Field label="Discount"><input value={l.discount} onChange={(e) => setLine(i, "discount", e.target.value)} /></Field>
               <Field label=" "><button type="button" onClick={() => setForm({ ...form, lines: form.lines.filter((_, j) => j !== i) })} disabled={form.lines.length === 1}>Remove</button></Field>
             </Grid>
-          ))}
+            {s && (
+              <p style={{ fontSize: 12, color: rate == null ? "#b42318" : "#667085", margin: "-6px 0 12px" }}>
+                SAC {s.sac} · {rate == null ? `No CA-approved GST rule "${s.gst_rule_code}" for ${on}: cannot save` : `GST ${rate}% (${s.gst_rule_code})`}
+                {" · "}Taxable {inr(taxable, form.currency)}{rate != null && ` · GST ${inr((taxable * rate) / 100, form.currency)} · Line total ${inr(taxable + (taxable * rate) / 100, form.currency)}`}
+              </p>
+            )}
+            </div>
+            );
+          })}
           <p style={{ fontSize: 12, color: "#667085" }}>GST type (CGST+SGST / IGST / export) and rates are decided by the server from the client's place of supply and CA-approved tax rules.</p>
           <div className="bill-actions">
             <button type="button" onClick={() => setForm({ ...form, lines: [...form.lines, emptyLine()] })}>+ Line</button>
