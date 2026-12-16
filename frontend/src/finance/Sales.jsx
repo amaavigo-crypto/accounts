@@ -13,7 +13,7 @@ export function TaxInvoices() {
   const [form, setForm] = useState(null);
   const [cn, setCn] = useState(null);
 
-  const startNew = () => setForm({ client_id: "", invoice_date: today(), due_date: "", currency: "INR", exchange_rate: "1", po_reference: "", notes: "", billing_event_key: uid("INV"), lines: [emptyLine()] });
+  const startNew = () => setForm({ client_id: "", invoice_date: today(), due_date: "", currency: "INR", exchange_rate: "1", po_reference: "", notes: "", billing_event_key: `INV-${Date.now().toString(36).toUpperCase()}`, lines: [emptyLine()] });
   const setLine = (i, k, v) => setForm({ ...form, lines: form.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) });
   const save = () => act.run(async () => {
     await post("/api/tax-invoices", { ...form, due_date: form.due_date || null, lines: form.lines.map((l) => ({ ...l, service_item_id: Number(l.service_item_id), description: l.description || null })) });
@@ -46,14 +46,13 @@ export function TaxInvoices() {
             <Field label="PO reference"><input value={form.po_reference} onChange={(e) => setForm({ ...form, po_reference: e.target.value })} /></Field>
             <Field label="Currency"><input value={form.currency} maxLength={3} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></Field>
             {form.currency !== "INR" && <Field label="Exchange rate to INR"><input value={form.exchange_rate} onChange={(e) => setForm({ ...form, exchange_rate: e.target.value })} /></Field>}
-            <Field label="Billing event key (one event = one invoice)"><input value={form.billing_event_key} onChange={(e) => setForm({ ...form, billing_event_key: e.target.value })} /></Field>
           </Grid>
           {form.lines.map((l, i) => (
             <Grid cols={6} key={i}>
               <Field label="Service">
                 <select value={l.service_item_id} onChange={(e) => setLine(i, "service_item_id", e.target.value)}>
                   <option value="">Select</option>
-                  {services.data?.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name} ({s.gst_rule_code})</option>)}
+                  {services.data?.filter((s) => s.is_active && !form.lines.some((x, j) => j !== i && Number(x.service_item_id) === s.id)).map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name} ({s.gst_rule_code})</option>)}
                 </select>
               </Field>
               <Field label="Description"><input value={l.description} onChange={(e) => setLine(i, "description", e.target.value)} /></Field>

@@ -114,7 +114,7 @@ export function ProformaInvoices() {
                   <Field label="Service">
                     <select value={l.service_item_id} onChange={(e) => pickService(i, e.target.value)}>
                       <option value="">Select</option>
-                      {services.data?.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
+                      {services.data?.filter((s) => s.is_active && !form.lines.some((x, j) => j !== i && Number(x.service_item_id) === s.id)).map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
                     </select>
                   </Field>
                   <Field label="Description"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} /></Field>
