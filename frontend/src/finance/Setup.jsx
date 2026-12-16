@@ -130,26 +130,28 @@ function Services() {
   const list = useLoad(() => get("/api/foundation/services"));
   const accounts = useLoad(() => get("/api/foundation/accounts"));
   const act = useAction(() => list.reload());
-  const [form, setForm] = useState({ code: "", name: "", sac: "", gst_rule_code: "GST18", revenue_account_id: "" });
+  const [form, setForm] = useState({ code: "", name: "", sac: "", gst_rule_code: "GST18", revenue_account_id: "", default_rate: "" });
   const income = (accounts.data || []).filter((a) => a.account_type === "INCOME" && !a.system_role);
   return (
     <>
       <Msg msg={act.msg} error={list.error} />
       {hasRole("ADMIN", "FINANCE_REVIEWER") && (
         <section className="form-card">
-          <Grid cols={5}>
+          <Grid cols={6}>
             <Field label="Code"><input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></Field>
             <Field label="Name"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
             <Field label="SAC"><input value={form.sac} onChange={(e) => setForm({ ...form, sac: e.target.value })} /></Field>
             <Field label="GST rule code"><input value={form.gst_rule_code} onChange={(e) => setForm({ ...form, gst_rule_code: e.target.value })} /></Field>
+            <Field label="Standard rate (optional)"><input value={form.default_rate} onChange={(e) => setForm({ ...form, default_rate: e.target.value })} placeholder="pre-fills invoices" /></Field>
             <Field label="Revenue account"><select value={form.revenue_account_id} onChange={(e) => setForm({ ...form, revenue_account_id: e.target.value })}><option value="">Select</option>{income.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</select></Field>
           </Grid>
-          <button onClick={() => act.run(() => post("/api/foundation/services", { ...form, revenue_account_id: Number(form.revenue_account_id) }), "Service added")}>Add service</button>
+          <button onClick={() => act.run(() => post("/api/foundation/services", { ...form, revenue_account_id: Number(form.revenue_account_id), default_rate: form.default_rate || null }), "Service added")}>Add service</button>
         </section>
       )}
       <Card title="Services (SAC + GST + revenue ledger)">
-        <Table rows={list.data} columns={[{ label: "Code", key: "code" }, { label: "Name", key: "name" }, { label: "SAC", key: "sac" }, { label: "GST rule", key: "gst_rule_code" },
-          { label: "Revenue account", render: (r) => accounts.data?.find((a) => a.id === r.revenue_account_id)?.name }, { label: "Active", render: (r) => (r.is_active ? "Yes" : "No") }]} />
+        <Table rows={list.data} columns={[{ label: "Code", key: "code" }, { label: "Name", key: "name" }, { label: "SAC", key: "sac" }, { label: "GST rule", key: "gst_rule_code" }, { label: "Standard rate", right: true, render: (r) => (r.default_rate != null ? Number(r.default_rate).toLocaleString("en-IN") : "-") },
+          { label: "Revenue account", render: (r) => accounts.data?.find((a) => a.id === r.revenue_account_id)?.name }, { label: "Active", render: (r) => (r.is_active ? "Yes" : "No") },
+          ...(hasRole("ADMIN", "FINANCE_REVIEWER") ? [{ label: "", render: (r) => <button onClick={() => { const v = prompt(`Standard rate for ${r.code} (blank to clear)`, r.default_rate ?? ""); v !== null && act.run(() => patch(`/api/foundation/services/${r.id}`, { default_rate: v === "" ? null : v }), "Rate saved"); }}>Set rate</button> }] : [])]} />
       </Card>
     </>
   );

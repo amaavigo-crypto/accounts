@@ -16,6 +16,8 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from app.core.deps import Scope, get_scope
 from app.database import get_db
 from app.shared.models import Company
+from app.modules.foundation.models import ServiceItem
+from app.modules.foundation.services import tax_rule
 from app.modules.client_management.models import Client
 from app.modules.proforma_invoices.models import ProformaInvoice, ProformaInvoiceLine
 from app.modules.proforma_invoices.schemas import ProformaCreate, ProformaStatusUpdate
@@ -67,6 +69,9 @@ def serialize_invoice(invoice):
         "created_at": invoice.created_at.isoformat() if invoice.created_at else None,
         "lines": [{
             "id": line.id,
+            "service_item_id": line.service_item_id,
+            "sac": line.sac,
+            "gst_rule_code": line.gst_rule_code,
             "description": line.description,
             "quantity": str(line.quantity),
             "unit_price": str(line.unit_price),
@@ -90,7 +95,7 @@ def get_scoped_invoice(db, invoice_id, tenant_id, company_id):
 
 
 @router.post("/")
-def create_proforma(data: ProformaCreate, tenant_id: int, company_id: int, db: Session = Depends(get_db)):
+def create_proforma(data: ProformaCreate, tenant_id: int, company_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
     company = db.query(Company).filter(Company.id == company_id, Company.tenant_id == tenant_id).first()
     if not company:
         raise HTTPException(status_code=404, detail="Company not found for this tenant")
@@ -114,22 +119,36 @@ def create_proforma(data: ProformaCreate, tenant_id: int, company_id: int, db: S
     line_rows = []
 
     for item in data.lines:
+        svc = None
+        description = (item.description or "").strip()
+        tax_rate = item.tax_rate
+        if item.service_item_id is not None:
+            svc = db.query(ServiceItem).filter(ServiceItem.id == item.service_item_id, ServiceItem.company_id == company_id).first()
+            if not svc or not svc.is_active:
+                raise HTTPException(status_code=422, detail=f"Service {item.service_item_id} not found or inactive")
+            description = description or svc.name
+            tax_rate = Decimal(tax_rule(db, scope, svc.gst_rule_code, data.issue_date).rate)
+        if not description:
+            raise HTTPException(status_code=422, detail="Each line needs a service or a description")
         gross = money(item.quantity * item.unit_price)
         discount = money(item.discount_amount)
         if discount > gross:
-            raise HTTPException(status_code=400, detail=f"Discount cannot exceed line amount for: {item.description}")
+            raise HTTPException(status_code=400, detail=f"Discount cannot exceed line amount for: {description}")
         taxable = money(gross - discount)
-        tax = money(taxable * item.tax_rate / Decimal("100"))
+        tax = money(taxable * tax_rate / Decimal("100"))
         line_total = money(taxable + tax)
         subtotal += gross
         discount_total += discount
         tax_total += tax
         line_rows.append({
-            "description": item.description.strip(),
+            "service_item_id": svc.id if svc else None,
+            "sac": svc.sac if svc else None,
+            "gst_rule_code": svc.gst_rule_code if svc else None,
+            "description": description,
             "quantity": item.quantity,
             "unit_price": item.unit_price,
             "discount_amount": discount,
-            "tax_rate": item.tax_rate,
+            "tax_rate": tax_rate,
             "tax_amount": tax,
             "line_total": line_total,
         })
@@ -228,7 +247,7 @@ def download_proforma_pdf(invoice_id: int, tenant_id: int, company_id: int, db: 
     rows = [["Description", "Qty", "Unit Price", "Discount", "Est. Tax", "Line Total"]]
     for line in invoice.lines:
         rows.append([
-            Paragraph(line.description, styles["BodyText"]), str(line.quantity),
+            Paragraph(line.description + (f" <font size=7 color='#667085'>(SAC {line.sac})</font>" if line.sac else ""), styles["BodyText"]), str(line.quantity),
             f"{invoice.currency} {line.unit_price:,.2f}", f"{invoice.currency} {line.discount_amount:,.2f}",
             f"{line.tax_rate}% / {invoice.currency} {line.tax_amount:,.2f}",
             f"{invoice.currency} {line.line_total:,.2f}"

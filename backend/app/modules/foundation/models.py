@@ -121,6 +121,7 @@ class ServiceItem(Base):
     sac = Column(String(10), nullable=False)
     gst_rule_code = Column(String(40), nullable=False)
     revenue_account_id = Column(Integer, ForeignKey("accounts.id"), nullable=False)
+    default_rate = Column(Numeric(14, 2))                # optional standard price, used to pre-fill proforma/invoice lines
     is_active = Column(Boolean, nullable=False, default=True)
 
 

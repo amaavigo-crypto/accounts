@@ -2,12 +2,14 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Banking, Compliance, Governance, PayablesPosting, TallySync } from "./Ops";
 import { Dashboard, Journals, Reports } from "./Books";
 import { Receipts, TaxInvoices } from "./Sales";
+import { ProformaInvoices } from "./Proforma";
 import { Setup } from "./Setup";
 import { ClientOnboarding } from "./Clients";
 
 export const FINANCE_PAGES = [
   { slug: "dashboard", label: "Dashboard", icon: "◫", title: "Finance dashboard", sub: "Books, receivables, sync health", el: Dashboard },
   { slug: "clients", label: "Client Onboarding", icon: "◎", title: "Client onboarding", sub: "KYC, credit, finance approval, Tally mapping → ACTIVE", el: ClientOnboarding },
+  { slug: "proforma", label: "Proforma Invoices", icon: "▧", title: "Proforma invoices", sub: "Estimates before billing: pick a service, rate and GST fill in", el: ProformaInvoices },
   { slug: "tax-invoices", label: "Tax Invoices", icon: "₹", title: "GST tax invoices & credit notes", sub: "Draft → approve → issue → books → Tally", el: TaxInvoices },
   { slug: "receipts", label: "Receipts & Advances", icon: "⇣", title: "Receipts, TDS and advances", sub: "Allocate bank credits to invoices", el: Receipts },
   { slug: "payables-posting", label: "Bills → Books", icon: "⇡", title: "Vendor bill & payment posting", sub: "Input GST, TDS payable, maker-checker", el: PayablesPosting },
@@ -24,7 +26,6 @@ const LEGACY = [
   { path: "/payables", label: "Accounts Payable", icon: "▤" },
   { path: "/vendor-management", label: "Vendor Management", icon: "♧" },
   { path: "/client-management", label: "Client Management", icon: "◎" },
-  { path: "/proforma-invoices", label: "Proforma Invoices", icon: "▧" },
   { path: "/accounts-receivable", label: "Accounts Receivable", icon: "₹" },
 ];
 

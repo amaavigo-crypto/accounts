@@ -21,10 +21,6 @@ import {
   approveClientCredit,
   approveClientFinance,
   saveClientTallyMapping,
-  getProformas,
-  createProforma,
-  updateProformaStatus,
-  getProformaPdfUrl,
   getARInvoices,
   getARInvoice,
   getARReminders,
@@ -68,7 +64,6 @@ function App() {
     payables: "/payables",
     vendors: "/vendor-management",
     clients: "/client-management",
-    proformas: "/proforma-invoices",
     receivables: "/accounts-receivable",
   };
   const pathPages = Object.fromEntries(
@@ -80,14 +75,11 @@ function App() {
   const [bills, setBills] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [clients, setClients] = useState([]);
-  const [proformas, setProformas] = useState([]);
   const [arInvoices, setArInvoices] = useState([]);
   const [arReminders, setArReminders] = useState([]);
   const [arSearch, setArSearch] = useState("");
   const [arStatusFilter, setArStatusFilter] = useState("ALL");
   const [selectedARInvoice, setSelectedARInvoice] = useState(null);
-  const [showProformaForm, setShowProformaForm] = useState(false);
-  const [proformaForm, setProformaForm] = useState({ client_id: "", issue_date: new Date().toISOString().slice(0, 10), valid_until: "", currency: "INR", reference: "", payment_terms: "", notes: "", lines: [{ description: "", quantity: "1", unit_price: "0", discount_amount: "0", tax_rate: "0" }] });
   const [showClientForm, setShowClientForm] = useState(false);
   const [clientForm, setClientForm] = useState({ client_code: "", legal_name: "", trade_name: "", country: "India", billing_email: "", billing_phone: "", accounts_email: "", gstin: "", pan: "", billing_address: "", service_address: "", currency: "INR", invoice_frequency: "Monthly", payment_terms_days: 30 });
   const [editingClientId, setEditingClientId] = useState(null);
@@ -124,20 +116,17 @@ function App() {
         billsData,
         vendorsData,
         clientsData,
-        proformasData,
       ] = await Promise.all([
         getDashboard(),
         getBills(),
         getVendors(),
         getClients(),
-        getProformas(),
       ]);
 
       setDashboard(dashboardData);
       setBills(billsData);
       setVendors(vendorsData);
       setClients(clientsData);
-      setProformas(proformasData);
       setError("");
     } catch (err) {
       setError("Could not load data. Check whether the backend is running.");
@@ -606,9 +595,6 @@ function App() {
           <div className={`nav-item ${activePage === "clients" ? "active" : ""}`} onClick={() => navigateTo("clients")}>
             <span className="nav-icon">◎</span><span>Client Management</span>
           </div>
-          <div className={`nav-item ${activePage === "proformas" ? "active" : ""}`} onClick={() => navigateTo("proformas")}>
-            <span className="nav-icon">▧</span><span>Proforma Invoices</span>
-          </div>
           <div className={`nav-item ${activePage === "receivables" ? "active" : ""}`} onClick={() => navigateTo("receivables")}>
             <span className="nav-icon">₹</span><span>Accounts Receivable</span>
           </div>
@@ -634,8 +620,6 @@ function App() {
                 ? "Vendor Management"
                 : activePage === "clients"
                 ? "Client Management"
-                : activePage === "proformas"
-                ? "Proforma Invoices"
                 : "Accounts Receivable"}
             </h1>
 
@@ -646,8 +630,6 @@ function App() {
                 ? "Manage your vendors and vendor information"
                 : activePage === "clients"
                 ? "Manage your clients and onboarding information"
-                : activePage === "proformas"
-                ? "Create and manage client proforma invoices"
                 : "Monitor customer invoices and outstanding collections"}
             </p>
             </div>
@@ -1374,75 +1356,6 @@ function App() {
           </section>
         )}
 
-
-        {activePage === "proformas" && (
-          <section className="table-card">
-            <div className="section-header">
-              <div><h2>Proforma Invoices</h2><p>Prepare non-tax proforma invoices for your clients</p></div>
-              <button type="button" onClick={() => setShowProformaForm(!showProformaForm)}>{showProformaForm ? "Close" : "+ Create Proforma"}</button>
-            </div>
-            {showProformaForm && (
-              <form className="form-card" onSubmit={async (e) => {
-                e.preventDefault(); setLoading(true); setError(""); setSuccess("");
-                try {
-                  const payload = { ...proformaForm, client_id: Number(proformaForm.client_id), valid_until: proformaForm.valid_until || null, lines: proformaForm.lines.map(line => ({...line, quantity: Number(line.quantity), unit_price: Number(line.unit_price), discount_amount: Number(line.discount_amount || 0), tax_rate: Number(line.tax_rate || 0)})) };
-                  const created = await createProforma(payload);
-                  setSuccess("Proforma invoice " + created.invoice_number + " created.");
-                  setShowProformaForm(false);
-                  setProformaForm({ client_id: "", issue_date: new Date().toISOString().slice(0, 10), valid_until: "", currency: "INR", reference: "", payment_terms: "", notes: "", lines: [{ description: "", quantity: "1", unit_price: "0", discount_amount: "0", tax_rate: "0" }] });
-                  await loadData();
-                } catch (err) { setError(err.message || "Could not create proforma invoice."); }
-                finally { setLoading(false); }
-              }}>
-                <div className="form-grid">
-                  <div><label>Client *</label><select required value={proformaForm.client_id} onChange={e => setProformaForm({...proformaForm, client_id:e.target.value})}><option value="">Select client</option>{clients.map(c => <option key={c.id} value={c.id}>{c.legal_name} ({c.client_code})</option>)}</select></div>
-                  <div><label>Currency</label><input maxLength="3" value={proformaForm.currency} onChange={e=>setProformaForm({...proformaForm,currency:e.target.value.toUpperCase()})}/></div>
-                  <div><label>Issue Date *</label><input type="date" required value={proformaForm.issue_date} onChange={e=>setProformaForm({...proformaForm,issue_date:e.target.value})}/></div>
-                  <div><label>Valid Until</label><input type="date" value={proformaForm.valid_until} onChange={e=>setProformaForm({...proformaForm,valid_until:e.target.value})}/></div>
-                  <div><label>Reference (PO / Contract)</label><input value={proformaForm.reference} onChange={e=>setProformaForm({...proformaForm,reference:e.target.value})}/></div>
-                  <div><label>Payment Terms</label><input value={proformaForm.payment_terms} onChange={e=>setProformaForm({...proformaForm,payment_terms:e.target.value})}/></div>
-                </div>
-                <h3>Line Items</h3>
-                {proformaForm.lines.map((line, index) => (
-                  <div className="form-grid" key={index} style={{borderBottom:"1px solid #eee",paddingBottom:12,marginBottom:12}}>
-                    <div><label>Description *</label><input required value={line.description} onChange={e=>setProformaForm({...proformaForm,lines:proformaForm.lines.map((x,i)=>i===index?{...x,description:e.target.value}:x)})}/></div>
-                    <div><label>Quantity *</label><input type="number" min="0.001" step="0.001" required value={line.quantity} onChange={e=>setProformaForm({...proformaForm,lines:proformaForm.lines.map((x,i)=>i===index?{...x,quantity:e.target.value}:x)})}/></div>
-                    <div><label>Unit Price *</label><input type="number" min="0" step="0.01" required value={line.unit_price} onChange={e=>setProformaForm({...proformaForm,lines:proformaForm.lines.map((x,i)=>i===index?{...x,unit_price:e.target.value}:x)})}/></div>
-                    <div><label>Discount Amount</label><input type="number" min="0" step="0.01" value={line.discount_amount} onChange={e=>setProformaForm({...proformaForm,lines:proformaForm.lines.map((x,i)=>i===index?{...x,discount_amount:e.target.value}:x)})}/></div>
-                    <div><label>Estimated Tax Rate (%)</label><input type="number" min="0" max="100" step="0.001" value={line.tax_rate} onChange={e=>setProformaForm({...proformaForm,lines:proformaForm.lines.map((x,i)=>i===index?{...x,tax_rate:e.target.value}:x)})}/></div>
-                    {proformaForm.lines.length > 1 && <div><label>&nbsp;</label><button type="button" onClick={()=>setProformaForm({...proformaForm,lines:proformaForm.lines.filter((_,i)=>i!==index)})}>Remove line</button></div>}
-                  </div>
-                ))}
-                <div className="bill-actions">
-                  <button type="button" onClick={()=>setProformaForm({...proformaForm,lines:[...proformaForm.lines,{description:"",quantity:"1",unit_price:"0",discount_amount:"0",tax_rate:"0"}]})}>+ Add Line</button>
-                  <button type="submit" disabled={loading || clients.length===0}>{loading ? "Saving..." : "Save Proforma Invoice"}</button>
-                </div>
-                <label>Notes / Declaration</label><textarea rows="2" value={proformaForm.notes} onChange={e=>setProformaForm({...proformaForm,notes:e.target.value})}/>
-                {clients.length===0 && <p className="error-message">Create a client in Client Management before creating a proforma invoice.</p>}
-              </form>
-            )}
-            <table>
-              <thead><tr><th>Proforma Number</th><th>Client</th><th>Issue Date</th><th>Valid Until</th><th>Total</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>
-                {proformas.map(p => <tr key={p.id}><td>{p.invoice_number}</td><td>{p.client_name}</td><td>{p.issue_date}</td><td>{p.valid_until || "-"}</td><td>{p.currency} {Number(p.total_amount).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td>{p.status}</td><td>
-                  {p.status==="DRAFT" && <button type="button" onClick={async()=>{const actor=window.prompt("Your name (submitter):","Accountant");if(!actor)return;try{await updateProformaStatus(p.id,"PENDING_APPROVAL",actor);setSuccess("Proforma submitted for approval.");await loadData();}catch(err){setError(err.message||"Could not submit proforma.");}}}>Send for Approval</button>}
-                  {p.status==="PENDING_APPROVAL" && <div className="bill-actions">
-                    <button type="button" onClick={async()=>{const actor=window.prompt("Approver name:","Finance Approver");if(!actor)return;try{await updateProformaStatus(p.id,"APPROVED",actor);setSuccess("Proforma approved.");await loadData();}catch(err){setError(err.message||"Could not approve proforma.");}}}>Approve</button>
-                    <button type="button" onClick={async()=>{const actor=window.prompt("Approver name:","Finance Approver");if(!actor)return;const reason=window.prompt("Reason for rejection (required):");if(!reason||!reason.trim())return;try{await updateProformaStatus(p.id,"REJECTED",actor,reason);setSuccess("Proforma rejected.");await loadData();}catch(err){setError(err.message||"Could not reject proforma.");}}}>Reject</button>
-                  </div>}
-                  {p.status==="APPROVED" && <button type="button" onClick={async()=>{const actor=window.prompt("Issued by:","Accounts Team");if(!actor)return;try{await updateProformaStatus(p.id,"ISSUED",actor);setSuccess("Proforma marked as issued.");await loadData();}catch(err){setError(err.message||"Could not issue proforma.");}}}>Mark as Issued</button>}
-                  {(p.status==="APPROVED" || p.status==="ISSUED") && <button type="button" onClick={()=>window.open(getProformaPdfUrl(p.id), "_blank", "noopener,noreferrer")}>Preview / Download PDF</button>}
-                  {p.status==="REJECTED" && <button type="button" onClick={async()=>{const actor=window.prompt("Your name (resubmitter):","Accountant");if(!actor)return;try{await updateProformaStatus(p.id,"PENDING_APPROVAL",actor);setSuccess("Proforma resubmitted for approval.");await loadData();}catch(err){setError(err.message||"Could not resubmit proforma.");}}}>Resubmit</button>}
-                  {p.status==="REJECTED" && <small>Reason: {p.rejection_reason || "Not provided"}</small>}
-                  {p.status==="APPROVED" && p.approved_by && <small>Approved by {p.approved_by}</small>}
-                  {p.status==="ISSUED" && p.issued_by && <small>Issued by {p.issued_by}</small>}
-                </td></tr>)}
-                {proformas.length===0 && <tr><td colSpan="7">No proforma invoices created yet.</td></tr>}
-              </tbody>
-            </table>
-            <p className="muted">Proforma invoices are estimates, not final tax invoices. Approved proformas can be previewed or downloaded as PDF. PDFs are unavailable before approval.</p>
-          </section>
-        )}
 
         {activePage === "clients" && (
           <section className="table-card client-section">

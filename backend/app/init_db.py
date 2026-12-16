@@ -20,6 +20,16 @@ with engine.begin() as connection:
         ADD COLUMN IF NOT EXISTS issued_at TIMESTAMP
     """))
     connection.execute(text("""
+        ALTER TABLE proforma_invoice_lines
+        ADD COLUMN IF NOT EXISTS service_item_id INTEGER REFERENCES service_items(id),
+        ADD COLUMN IF NOT EXISTS sac VARCHAR(10),
+        ADD COLUMN IF NOT EXISTS gst_rule_code VARCHAR(40)
+    """))
+    connection.execute(text("""
+        ALTER TABLE service_items
+        ADD COLUMN IF NOT EXISTS default_rate NUMERIC(14, 2)
+    """))
+    connection.execute(text("""
         ALTER TABLE clients
         ADD COLUMN IF NOT EXISTS trade_name VARCHAR(200),
         ADD COLUMN IF NOT EXISTS country VARCHAR(100) NOT NULL DEFAULT 'India',

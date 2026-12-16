@@ -66,6 +66,7 @@ class ServiceItemCreate(BaseModel):
     sac: str = Field(min_length=4, max_length=10)
     gst_rule_code: str
     revenue_account_id: int
+    default_rate: Optional[Decimal] = Field(default=None, ge=0)
 
 
 class ServiceItemUpdate(BaseModel):
@@ -73,6 +74,7 @@ class ServiceItemUpdate(BaseModel):
     sac: Optional[str] = None
     gst_rule_code: Optional[str] = None
     revenue_account_id: Optional[int] = None
+    default_rate: Optional[Decimal] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
 
 

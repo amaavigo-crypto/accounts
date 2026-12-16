@@ -56,6 +56,9 @@ class ProformaInvoiceLine(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     invoice_id = Column(Integer, ForeignKey("proforma_invoices.id", ondelete="CASCADE"), nullable=False, index=True)
+    service_item_id = Column(Integer, ForeignKey("service_items.id"), nullable=True)
+    sac = Column(String(10))
+    gst_rule_code = Column(String(40))
     description = Column(String(500), nullable=False)
     quantity = Column(Numeric(14, 3), nullable=False)
     unit_price = Column(Numeric(14, 2), nullable=False)

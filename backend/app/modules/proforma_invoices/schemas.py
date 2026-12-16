@@ -5,7 +5,10 @@ from pydantic import BaseModel, Field, ConfigDict
 
 
 class ProformaLineCreate(BaseModel):
-    description: str = Field(min_length=1, max_length=500)
+    # With service_item_id: SAC, GST rule and rate come from the service master and the
+    # CA-approved tax rule (any tax_rate sent is ignored); description defaults to the service name.
+    service_item_id: Optional[int] = None
+    description: Optional[str] = Field(default=None, max_length=500)
     quantity: Decimal = Field(gt=0)
     unit_price: Decimal = Field(ge=0)
     discount_amount: Decimal = Field(default=Decimal("0"), ge=0)

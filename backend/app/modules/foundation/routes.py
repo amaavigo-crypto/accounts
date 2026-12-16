@@ -325,13 +325,26 @@ def retire_tax_rule(rule_id: int, effective_to: date, scope: Scope = Depends(get
 
 # ---------------- Services ----------------
 
-SERVICE_FIELDS = ["id", "code", "name", "sac", "gst_rule_code", "revenue_account_id", "is_active"]
+SERVICE_FIELDS = ["id", "code", "name", "sac", "gst_rule_code", "revenue_account_id", "default_rate", "is_active"]
 
 
 @router.get("/services")
-def list_services(scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
-    rows = db.query(ServiceItem).filter(ServiceItem.company_id == scope.company_id).order_by(ServiceItem.code)
-    return [_row(s, SERVICE_FIELDS) for s in rows]
+def list_services(on: date | None = None, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """With ?on=YYYY-MM-DD each service also carries `gst_rate`: the total GST % from the
+    CA-approved rule effective on that date (None when no approved rule exists)."""
+    rows = db.query(ServiceItem).filter(ServiceItem.company_id == scope.company_id).order_by(ServiceItem.code).all()
+    out = [_row(s, SERVICE_FIELDS) for s in rows]
+    if on:
+        rates = {}
+        for code in {s.gst_rule_code for s in rows}:
+            rule = db.query(TaxRule).filter(
+                TaxRule.company_id == scope.company_id, TaxRule.code == code, TaxRule.status == "APPROVED",
+                TaxRule.effective_from <= on, (TaxRule.effective_to.is_(None)) | (TaxRule.effective_to >= on),
+            ).order_by(TaxRule.effective_from.desc(), TaxRule.version.desc()).first()
+            rates[code] = rule.rate if rule else None
+        for r in out:
+            r["gst_rate"] = rates.get(r["gst_rule_code"])
+    return out
 
 
 def _check_revenue_account(db, scope, account_id):
