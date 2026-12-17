@@ -10,7 +10,7 @@ from app.core.models import ROLES
 from app.database import get_db
 from app.modules.foundation import defaults
 from app.modules.foundation.models import (
-    ACCOUNT_TYPES, SYSTEM_ROLES, Account, ApprovalRule, FinancialPeriod,
+    ACCOUNT_TYPES, OPTIONAL_ROLES, SYSTEM_ROLES, Account, ApprovalRule, FinancialPeriod,
     NumberSeries, ServiceItem, TaxRule,
 )
 from app.modules.foundation.schemas import (
@@ -85,7 +85,7 @@ def readiness(scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
         if not getattr(company, f):
             missing.append(f"company.{f}")
     roles_mapped = {a.system_role for a in db.query(Account).filter(Account.company_id == scope.company_id, Account.system_role.isnot(None))}
-    missing += [f"account_role.{r}" for r in SYSTEM_ROLES if r not in roles_mapped]
+    missing += [f"account_role.{r}" for r in SYSTEM_ROLES if r not in OPTIONAL_ROLES and r not in roles_mapped]
     if not db.query(Account).filter(Account.company_id == scope.company_id, Account.is_bank.is_(True)).count():
         missing.append("bank_account")
     unmapped = db.query(Account).filter(Account.company_id == scope.company_id, Account.is_active.is_(True), Account.tally_ledger_name.is_(None)).count()

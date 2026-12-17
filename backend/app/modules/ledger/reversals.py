@@ -17,7 +17,8 @@ from app.modules.ledger.models import JournalEntry
 from app.modules.payables_posting.models import BillPostingRequest
 from app.modules.receipts.models import AdvanceApplication, Receipt
 
-REVERSIBLE = {"MANUAL", "OPENING", "VENDOR_BILL", "VENDOR_PAYMENT", "ADVANCE_APPLICATION"}
+REVERSIBLE = {"MANUAL", "OPENING", "VENDOR_BILL", "VENDOR_PAYMENT", "ADVANCE_APPLICATION",
+              "TDS_CHALLAN", "GST_PAYMENT", "PAYROLL", "PAYROLL_PAYMENT", "STATUTORY_PAYMENT"}
 
 
 def check_reversible(entry: JournalEntry):
@@ -34,6 +35,12 @@ def undo_source(db: Session, scope: Scope, entry: JournalEntry):
         _undo_payment(db, scope, entry)
     elif entry.source_type == "ADVANCE_APPLICATION":
         _undo_advance(db, scope, entry)
+    elif entry.source_type == "TDS_CHALLAN":
+        from app.modules.tds.models import TdsChallan
+        c = db.query(TdsChallan).filter(TdsChallan.id == entry.source_id, TdsChallan.company_id == scope.company_id).with_for_update().first()
+        if c and c.journal_id == entry.id:
+            c.journal_id = None     # the challan can be posted again
+            audit(db, scope, "TDS_CHALLAN_UNPOSTED", "tds_challan", c.id, {"journal_id": entry.id})
 
 
 def _request_for(db, entry) -> BillPostingRequest | None:

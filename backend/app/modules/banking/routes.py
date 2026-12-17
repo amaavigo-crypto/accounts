@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -16,8 +16,9 @@ from app.core.deps import Scope, get_scope, require_roles
 from app.core.money import ZERO, money
 from app.database import get_db
 from app.modules.banking.models import BankStatementLine
-from app.modules.foundation.services import scoped_account
+from app.modules.foundation.services import account_by_role, scoped_account
 from app.modules.ledger.models import JournalEntry, JournalLine
+from app.modules.ledger.services import Line, build_journal
 
 router = APIRouter(prefix="/api/banking", tags=["Bank Reconciliation"])
 
@@ -161,6 +162,55 @@ def manual_match(line_id: int, data: ManualMatch, scope: Scope = Depends(require
     line.journal_line_id, line.status, line.match_method = jl.id, "SUGGESTED", "MANUAL"
     db.commit()
     return ser(line)
+
+
+class PostLineIn(BaseModel):
+    kind: str = Field(pattern="^(BANK_CHARGES|SUSPENSE|ACCOUNT)$")
+    account_id: Optional[int] = None      # needed when kind is ACCOUNT
+    memo: Optional[str] = Field(default=None, max_length=255)
+
+
+@router.post("/lines/{line_id}/post", status_code=201)
+def post_line(line_id: int, data: PostLineIn, scope: Scope = Depends(require_roles("ACCOUNTS", "FINANCE_REVIEWER")), db: Session = Depends(get_db)):
+    """Creates the missing book entry for a statement line nothing matched (bank charges, interest, an unknown receipt).
+    The journal waits for a different approver. Once approved it is linked to this line as a suggested match for confirmation."""
+    line = db.query(BankStatementLine).filter(BankStatementLine.id == line_id, BankStatementLine.company_id == scope.company_id).with_for_update().first()
+    if not line or line.status != "UNMATCHED":
+        raise HTTPException(status_code=404, detail="Unmatched line not found")
+    live = db.query(JournalEntry).filter(JournalEntry.company_id == scope.company_id, JournalEntry.source_type == "BANK_STATEMENT",
+                                         JournalEntry.source_id == line.id, JournalEntry.status.in_(["PENDING_APPROVAL", "APPROVED"])).first()
+    if live:
+        raise HTTPException(status_code=409, detail="A book entry for this line is already waiting for approval or approved")
+    if data.kind == "ACCOUNT":
+        if not data.account_id:
+            raise HTTPException(status_code=422, detail="Choose the account")
+        counter = scoped_account(db, scope, data.account_id)
+        if counter.id == line.bank_account_id:
+            raise HTTPException(status_code=422, detail="The other side cannot be the bank account itself")
+    else:
+        counter = account_by_role(db, scope, data.kind)
+    amount = line.deposit or line.withdrawal
+    memo = data.memo or (line.description or "")[:255]
+    bank_line = Line(account_id=line.bank_account_id, debit=amount if line.deposit else ZERO, credit=ZERO if line.deposit else amount, memo=line.reference)
+    other = Line(account_id=counter.id, debit=ZERO if line.deposit else amount, credit=amount if line.deposit else ZERO, memo=memo)
+    tries = db.query(JournalEntry).filter(JournalEntry.company_id == scope.company_id, JournalEntry.source_type == "BANK_STATEMENT",
+                                          JournalEntry.source_id == line.id).count()
+    entry = build_journal(db, scope, entry_date=line.txn_date, lines=[bank_line, other], voucher_type="Receipt" if line.deposit else "Payment",
+                          source_type="BANK_STATEMENT", source_id=line.id, source_reference=line.reference,
+                          idempotency_key=f"BANK_STATEMENT:{line.id}:{tries}", narration=f"Bank statement line: {memo}")
+    audit(db, scope, "BANK_LINE_POSTED", "bank_statement_line", line.id, {"journal_id": entry.id, "kind": data.kind, "amount": amount})
+    db.commit()
+    return {"journal_id": entry.id, "status": entry.status, "line": ser(line)}
+
+
+def link_posted_journal(db, entry: JournalEntry):
+    """Called when a BANK_STATEMENT journal is approved: ties it to its statement line, ready for the reviewer's confirm."""
+    line = db.query(BankStatementLine).filter(BankStatementLine.id == entry.source_id, BankStatementLine.company_id == entry.company_id).with_for_update().first()
+    if not line or line.status != "UNMATCHED":
+        return
+    jl = next((l for l in entry.lines if l.account_id == line.bank_account_id), None)
+    if jl:
+        line.journal_line_id, line.status, line.match_method = jl.id, "SUGGESTED", "POSTED"
 
 
 @router.post("/lines/{line_id}/confirm")

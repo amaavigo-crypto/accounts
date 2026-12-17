@@ -225,6 +225,18 @@ def remove_unposted_payment(payment_id: int, scope: Scope = Depends(require_role
     return {"removed": payment_id}
 
 
+@router.get("/unposted-payments")
+def unposted_payments(scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Payments recorded against a bill that are neither in the books nor waiting for approval."""
+    waiting = db.query(BillPostingRequest.vendor_payment_id).filter(
+        BillPostingRequest.company_id == scope.company_id, BillPostingRequest.vendor_payment_id.isnot(None),
+        BillPostingRequest.status.in_(["PENDING_APPROVAL", "POSTED"]))
+    rows = db.query(VendorPayment, VendorBill).join(VendorBill, VendorBill.id == VendorPayment.bill_id).filter(
+        VendorPayment.company_id == scope.company_id, VendorPayment.journal_id.is_(None), ~VendorPayment.id.in_(waiting)).order_by(VendorPayment.id).all()
+    return [{"payment_id": p.id, "bill_id": b.id, "bill_number": b.bill_number, "amount": p.amount, "payment_date": p.payment_date,
+             "reference": p.reference, "bill_posted": bool(b.journal_id)} for p, b in rows]
+
+
 @router.get("")
 def list_requests(status: Optional[str] = None, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
     q = db.query(BillPostingRequest).filter(BillPostingRequest.company_id == scope.company_id)
@@ -281,6 +293,10 @@ def approve(request_id: int, scope: Scope = Depends(get_scope), db: Session = De
                                           party_ledger_name=party, bill_reference=bill.bill_number, bill_type="AGAINST"),
                                      Line(account_id=req.bank_account_id, credit=money(pay.amount), memo=pay.reference)])
         pay.journal_id = entry.id
+        from app.core.models import FinanceException
+        for ex in db.query(FinanceException).filter(FinanceException.company_id == scope.company_id, FinanceException.code == "VENDOR_PAYMENT_NOT_POSTED",
+                                                    FinanceException.entity_id == str(pay.id), FinanceException.status == "OPEN"):
+            ex.status, ex.resolution_note, ex.resolved_by, ex.resolved_at = "RESOLVED", "Payment posted to the books", scope.actor, now()
     req.status, req.approved_by, req.approved_at, req.journal_id = "POSTED", scope.actor, now(), entry.id
     audit(db, scope, f"{req.kind}_POSTED", "bill_posting_request", req.id, {"journal_id": entry.id})
     db.commit()

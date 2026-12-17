@@ -30,6 +30,7 @@ from app.modules.tds.routes import router as tds_router
 from app.modules.budgets.routes import router as budgets_router
 from app.modules.einvoice.routes import router as einvoice_router
 from app.modules.workspace.routes import router as workspace_router
+from app.modules.payroll.routes import router as payroll_router
 
 app = FastAPI(title="Bookkeeping & Accounts Automation", version="2.2.0")
 
@@ -56,7 +57,7 @@ for legacy in (invoices_router, clients_router, proforma_router, receivables_rou
 for router in (auth_router, governance_router, foundation_router, ledger_router, tally_router,
                tax_invoice_router, receipts_router, payables_posting_router, reporting_router,
                banking_router, compliance_router, contracts_router, recurring_router, forex_router, gstr2b_router,
-               tds_router, budgets_router, einvoice_router, workspace_router):
+               tds_router, budgets_router, einvoice_router, workspace_router, payroll_router):
     app.include_router(router)
 
 

@@ -131,3 +131,10 @@ with engine.begin() as connection:
     """))
 
 print("Database tables created/updated successfully!")
+
+with engine.begin() as connection:
+    # Gap fixes: TDS challans now post to the ledger
+    connection.execute(text("""
+        ALTER TABLE tds_challans
+        ADD COLUMN IF NOT EXISTS journal_id INTEGER REFERENCES journal_entries(id)
+    """))

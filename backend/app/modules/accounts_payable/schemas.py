@@ -20,6 +20,7 @@ class PaymentCreate(BaseModel):
     payment_method: str = "Bank Transfer"
     reference: str | None = None
     notes: str | None = None
+    bank_account_id: int | None = None   # if given and the bill is in the books, the payment is sent for posting approval at once
 
 
 class BillResponse(BaseModel):

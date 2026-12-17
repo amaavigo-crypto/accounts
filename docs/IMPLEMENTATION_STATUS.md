@@ -44,7 +44,7 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 | FIN-016 | Bank reconciliation | ✅ | CSV import, dedupe, deterministic suggestions, reviewer confirm. Bank API ⬜ |
 | FIN-017 | Tally integration engine | 🟡 | outbox, XML, connector, read-back, reconcile-before-retry; tested against fake Tally only. **Live Tally POC pending** |
 | FIN-018 | GST management | 🟡 | output register (GSTR-1 basis), ITC flags. GSTR-2B JSON import + matching to vendor bills (matched / amount mismatch / probable / missing, ITC at risk) ✅; never claims ITC, the CA decides |
-| FIN-019 | TDS/TCS | 🟡 | TDS receivable register, TDS payable on bills, quarterly deduction vs challan summary, 26Q data CSV, FILED status gated on full deposit ✅. The FVU file / TRACES filing and Form 16A ⬜ (done on the government utility) |
+| FIN-019 | TDS/TCS | 🟡 | **Challans now post to the books** (Dr TDS payable, Dr interest/penalty, Cr bank; pending approval; `POST /api/tds/challans` with `bank_account_id`, or `/challans/{id}/post` for older ones). TDS receivable register, TDS payable on bills, quarterly deduction vs challan summary, 26Q data CSV, FILED status gated on full deposit ✅. The FVU file / TRACES filing and Form 16A ⬜ (done on the government utility) |
 | FIN-020 | Compliance calendar | ✅ | baseline (inactive until CA confirms), tasks, 30/15/7/3/1 reminders, evidence to close |
 | FIN-021/022 | Export compliance & remittance | 🟡 | foreign remittance receipts (maker-checker, FIRC tracking, bank charges), LUT validity check ✅. Purpose-code rules / FEMA realisation deadlines ⬜ |
 | FIN-023 | Forex gain/loss | 🟡 | realised gain/loss posted on settlement (final settlement leaves no residue); year-end revaluation is a REPORT only, nothing posted |
@@ -60,3 +60,18 @@ Legend: ✅ built and tested · 🟡 partial · ⬜ not started
 - Approval thresholds per company.
 - IRP/GSP provider for e-invoice API: choose one, set the IRP_* variables, and test LIVE with a sandbox account before use. Endpoint paths and field names in `provider.py` follow the NIC schema but are unverified against a real GSP.
 - Legacy approvals (proforma, reminders, client credit/finance, Tally mapping, AI bill review/approval) now take the actor from the login and enforce maker-checker where it applies.
+
+
+## Module links added after the cross-module review (sahil-3)
+
+| Gap | Fix | Where |
+|---|---|---|
+| TDS challans never cleared TDS payable | Challan posts a journal (Dr TDS payable + interest/penalty expense, Cr bank). Reversing it unposts the challan | `tds/routes.py`, `STATUTORY_PENALTY` role |
+| No ITC check, no GST payment | `GET /api/gstr2b/itc-reconciliation` (books vs GSTR-2B vs matched, per head); `GET /gst-settlement/suggestion`; `POST /gst-settlement` books Dr output GST, Cr input GST, Cr bank. Each head capped at what the ledger holds | `gstr2b/routes.py` |
+| Compliance tasks blind to filings | `GET /api/compliance/tasks` has `linked` (TDS return/token, TDS challans, GSTR-2B upload, GST payment, PF/ESI payments). `POST /tasks/{id}/use-linked` copies the reference into the task. It never changes status | `compliance/routes.py` |
+| Bank lines with no book entry stayed unmatched | `POST /api/banking/lines/{id}/post` (bank charges, suspense, or any account). Another person approves; the line then shows as a suggested match to confirm | `banking/routes.py` |
+| Legacy AP payment could sit outside the books | Legacy `POST /api/payables/bills/{id}/payments` takes optional `bank_account_id` and sends the posting for approval; without it, an exception is raised. `GET /api/payables-posting/unposted-payments`. The exception closes when the payment is posted | `accounts_payable/routes.py`, `payables_posting/routes.py` |
+| No payroll in the books | New `payroll` module: `POST /api/payroll/journal` (month totals from the HR system, idempotent on `source_reference`), `/salary-payment`, `/statutory-payment` (PF/ESI/PT/TDS/LWF), `GET /summary`. New account roles and default accounts (2320-2326, 6300, 6310-6312, 6400). Payments are capped at what is payable | `payroll/routes.py` |
+
+Not done: merging legacy AR invoices with tax invoices (a data decision), and screens for the new endpoints.
+Existing companies: run `python -m app.init_db` (adds `tds_challans.journal_id`), then Settings, load defaults (adds the new accounts). Readiness does not require the new account roles.

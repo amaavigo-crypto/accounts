@@ -113,6 +113,9 @@ def approve_journal(db: Session, scope: Scope, entry: JournalEntry) -> JournalEn
     entry.entry_number = next_number(db, scope, "JOURNAL", entry.entry_date)
     audit(db, scope, "JOURNAL_APPROVED", "journal", entry.id)
     enqueue_journal(db, scope, entry)
+    if entry.source_type == "BANK_STATEMENT":
+        from app.modules.banking.routes import link_posted_journal
+        link_posted_journal(db, entry)
     return entry
 
 

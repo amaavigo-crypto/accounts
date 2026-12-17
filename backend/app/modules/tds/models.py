@@ -23,6 +23,7 @@ class TdsChallan(Base):
     interest = Column(Numeric(16, 2), nullable=False, default=0)
     late_fee = Column(Numeric(16, 2), nullable=False, default=0)
     notes = Column(Text)
+    journal_id = Column(Integer, ForeignKey("journal_entries.id"))   # Dr TDS payable / penalty, Cr bank; empty until posted
     created_by = Column(String(150), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 

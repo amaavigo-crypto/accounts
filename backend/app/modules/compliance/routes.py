@@ -155,6 +155,94 @@ def generate(months_ahead: int = 3, scope: Scope = Depends(require_roles("ACCOUN
     return {"created": n}
 
 
+def linked_filing(db: Session, company_id: int, t: ComplianceTask, o: ComplianceObligation) -> dict | None:
+    """What the books already know about this obligation: TDS returns and challans, GST payments, GSTR-2B uploads, salary dues paid.
+    Read-only. {"source", "status", "detail", "filing_reference", "payment_reference"}; references only when there is real evidence."""
+    from app.modules.gstr2b.models import Gstr2bImport
+    from app.modules.ledger.models import JournalEntry
+    from app.modules.tds.models import TdsChallan, TdsReturn
+    d = t.original_due_date
+    if o.code == "TDS_RETURN_Q":
+        q, fy_year = {7: ("Q1", d.year), 10: ("Q2", d.year), 1: ("Q3", d.year - 1), 5: ("Q4", d.year - 1)}.get(d.month, (None, None))
+        if not q:
+            return None
+        fy = f"{fy_year}-{(fy_year + 1) % 100:02d}"
+        r = db.query(TdsReturn).filter(TdsReturn.company_id == company_id, TdsReturn.fy_code == fy, TdsReturn.quarter == q, TdsReturn.form == "26Q").first()
+        if not r:
+            return {"source": "TDS returns", "status": "NOT_PREPARED", "detail": f"No 26Q record for {fy} {q}", "filing_reference": None, "payment_reference": None}
+        return {"source": "TDS returns", "status": r.status, "detail": f"26Q {fy} {q}: deducted {r.deducted_total}, deposited {r.deposited_total}",
+                "filing_reference": r.token_number if r.status == "FILED" else None, "payment_reference": None}
+    if o.code == "TDS_DEPOSIT":
+        start = date(d.year, d.month, 1)
+        ch = db.query(TdsChallan).filter(TdsChallan.company_id == company_id, TdsChallan.deposit_date >= start,
+                                         TdsChallan.deposit_date <= t.due_date).all()
+        if not ch:
+            return {"source": "TDS challans", "status": "NO_CHALLAN", "detail": "No challan recorded in the deposit window", "filing_reference": None, "payment_reference": None}
+        total = sum((c.tax_amount for c in ch), 0)
+        unposted = [c for c in ch if not c.journal_id]
+        return {"source": "TDS challans", "status": "CHALLAN_FOUND",
+                "detail": f"{len(ch)} challan(s), total {total}" + (f"; {len(unposted)} not posted to the books" if unposted else ""),
+                "filing_reference": None, "payment_reference": ", ".join(f"{c.bsr_code}/{c.challan_serial}" for c in ch)[:100]}
+    if o.code in ("GSTR3B_M", "GSTR3B_Q", "GSTR1_M"):
+        m = d.month - 1 or 12
+        y = d.year - (1 if d.month == 1 else 0)
+        period = f"{y}-{m:02d}"
+        out = {"source": "GST", "status": "NOTHING_YET", "detail": "", "filing_reference": None, "payment_reference": None}
+        imp = db.query(Gstr2bImport).filter(Gstr2bImport.company_id == company_id, Gstr2bImport.period == period, Gstr2bImport.status == "ACTIVE").first()
+        pay = db.query(JournalEntry).filter(JournalEntry.company_id == company_id, JournalEntry.source_type == "GST_PAYMENT",
+                                            JournalEntry.idempotency_key.like(f"GST_PAYMENT:{period}:%"),
+                                            JournalEntry.status.in_(["PENDING_APPROVAL", "APPROVED"])).first()
+        bits = []
+        if imp:
+            bits.append(f"GSTR-2B for {period} uploaded")
+            out["status"] = "2B_UPLOADED"
+        if pay and o.code != "GSTR1_M":
+            bits.append(f"GST payment booked ({pay.source_reference}, {pay.status})")
+            out["status"] = "PAYMENT_BOOKED" if pay.status == "APPROVED" else "PAYMENT_PENDING"
+            if pay.status == "APPROVED":
+                out["payment_reference"] = (pay.source_reference or "")[:100]
+        out["detail"] = "; ".join(bits) or f"No GSTR-2B upload or GST payment for {period}"
+        return out
+    if o.code in ("EPF", "ESI"):
+        head = "PF" if o.code == "EPF" else "ESI"
+        start = date(d.year, d.month, 1)
+        pay = db.query(JournalEntry).filter(JournalEntry.company_id == company_id, JournalEntry.source_type == "STATUTORY_PAYMENT",
+                                            JournalEntry.idempotency_key.like(f"STATUTORY_PAYMENT:{head}:%"),
+                                            JournalEntry.entry_date >= start, JournalEntry.entry_date <= t.due_date,
+                                            JournalEntry.status == "APPROVED").first()
+        if not pay:
+            return {"source": "Payroll dues", "status": "NO_PAYMENT", "detail": f"No {head} payment booked in the window", "filing_reference": None, "payment_reference": None}
+        return {"source": "Payroll dues", "status": "PAYMENT_BOOKED", "detail": f"{head} payment {pay.source_reference} on {pay.entry_date}, {pay.total_amount}",
+                "filing_reference": None, "payment_reference": (pay.source_reference or "")[:100]}
+    return None
+
+
+@router.post("/tasks/{task_id}/use-linked")
+def use_linked(task_id: int, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
+    """Copies the filing token / challan reference found in the books into the task's empty evidence fields.
+    It never changes the status: a person still files or closes the task."""
+    row = db.query(ComplianceTask, ComplianceObligation).join(ComplianceObligation).filter(
+        ComplianceTask.id == task_id, ComplianceTask.company_id == scope.company_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Task not found")
+    t, o = row
+    scope.require(o.owner_role, "CA", "FINANCE_REVIEWER")
+    if t.status == "CLOSED":
+        raise HTTPException(status_code=409, detail="Task is closed")
+    link = linked_filing(db, scope.company_id, t, o)
+    if not link or not (link["filing_reference"] or link["payment_reference"]):
+        raise HTTPException(status_code=409, detail="The books hold no filing or payment reference for this task yet")
+    if link["filing_reference"] and not t.filing_reference:
+        t.filing_reference = link["filing_reference"]
+    if link["payment_reference"] and not t.payment_reference:
+        t.payment_reference = link["payment_reference"]
+    note = f"Evidence from {link['source']}: {link['detail']}"
+    t.evidence_note = f"{t.evidence_note}\n{note}" if t.evidence_note else note
+    audit(db, scope, "COMPLIANCE_EVIDENCE_LINKED", "compliance_task", t.id, link)
+    db.commit()
+    return {**ser_t(t, o), "linked": link}
+
+
 @router.get("/tasks")
 def tasks(status: Optional[str] = None, upcoming_days: Optional[int] = None, scope: Scope = Depends(get_scope), db: Session = Depends(get_db)):
     q = db.query(ComplianceTask, ComplianceObligation).join(ComplianceObligation).filter(ComplianceTask.company_id == scope.company_id)
@@ -162,7 +250,7 @@ def tasks(status: Optional[str] = None, upcoming_days: Optional[int] = None, sco
         q = q.filter(ComplianceTask.status == status)
     if upcoming_days is not None:
         q = q.filter(ComplianceTask.due_date <= date.today() + timedelta(days=upcoming_days), ComplianceTask.status != "CLOSED")
-    return [ser_t(t, o) for t, o in q.order_by(ComplianceTask.due_date)]
+    return [{**ser_t(t, o), "linked": linked_filing(db, scope.company_id, t, o) if t.status != "CLOSED" else None} for t, o in q.order_by(ComplianceTask.due_date)]
 
 
 class TaskUpdate(BaseModel):

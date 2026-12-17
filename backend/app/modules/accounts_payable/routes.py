@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.deps import Scope, get_scope
 from app.database import get_db
 from app.modules.accounts_payable.models import VendorBill, VendorPayment
 from app.modules.vendor_management.models import Vendor
@@ -501,6 +502,7 @@ def record_payment(
     data: PaymentCreate,
     tenant_id: int,
     company_id: int,
+    scope: Scope = Depends(get_scope),
     db: Session = Depends(get_db)
 ):
     bill = db.query(VendorBill).filter(
@@ -547,13 +549,42 @@ def record_payment(
     )
 
     db.add(payment)
+    db.flush()
+
+    # A payment row alone does not touch the ledger. Send it for posting if we can, otherwise put it on the exceptions list.
+    posted_request_id, next_step = None, None
+    if data.bank_account_id and bill.journal_id:
+        from app.core.audit import audit
+        from app.modules.foundation.models import Account
+        from app.modules.payables_posting.models import BillPostingRequest
+        bank = db.query(Account).filter(Account.id == data.bank_account_id, Account.company_id == company_id).first()
+        if not bank or not bank.is_bank:
+            db.rollback()
+            raise HTTPException(status_code=422, detail="Not a bank account of this company")
+        actor = scope.actor
+        req = BillPostingRequest(tenant_id=tenant_id, company_id=company_id, kind="PAYMENT", vendor_payment_id=payment.id,
+                                 vendor_bill_id=bill.id, bank_account_id=bank.id, notes=data.notes, created_by=actor)
+        db.add(req)
+        db.flush()
+        posted_request_id = req.id
+        audit(db, scope, "PAYMENT_POSTING_REQUESTED", "vendor_bill", bill.id, {"payment_id": payment.id, "amount": data.amount})
+    else:
+        from app.core.audit import raise_exception
+        next_step = ("Post the vendor bill first, then send this payment for approval." if not bill.journal_id
+                     else "Send this payment for posting: choose the bank account on the bill page.")
+        raise_exception(db, tenant_id, company_id, "VENDOR_PAYMENT_NOT_POSTED",
+                        f"Payment {payment.amount} on bill {bill.bill_number} is recorded but not in the books. {next_step}",
+                        severity="MEDIUM", owner_role="ACCOUNTS", entity_type="vendor_payment", entity_id=payment.id)
     db.commit()
     db.refresh(payment)
 
     return {
         "message": "Payment recorded",
         "payment_id": payment.id,
-        "outstanding": balance - data.amount
+        "outstanding": balance - data.amount,
+        "posting_request_id": posted_request_id,
+        "posted_to_books": False,
+        "next_step": next_step or "Waiting for a second person to approve the posting",
     }
 
 

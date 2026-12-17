@@ -15,6 +15,9 @@ from app.core.deps import Scope, get_scope, require_roles
 from app.core.money import ZERO, money
 from app.database import get_db
 from app.modules.accounts_payable.models import VendorBill
+from app.modules.foundation.services import account_by_role, scoped_account
+from app.modules.ledger.models import JournalEntry
+from app.modules.ledger.services import Line, build_journal
 from app.modules.payables_posting.models import BillPostingRequest
 from app.modules.tds.models import TdsChallan, TdsReturn
 from app.modules.vendor_management.models import Vendor
@@ -80,6 +83,11 @@ class ChallanIn(BaseModel):
     interest: Decimal = Field(default=Decimal("0"), ge=0)
     late_fee: Decimal = Field(default=Decimal("0"), ge=0)
     notes: Optional[str] = None
+    bank_account_id: Optional[int] = None    # if given, the challan is posted to the books straight away (pending approval)
+
+
+class PostChallanIn(BaseModel):
+    bank_account_id: int
 
 
 class ReturnIn(BaseModel):
@@ -93,7 +101,27 @@ class ReturnIn(BaseModel):
 
 def ser_challan(c: TdsChallan) -> dict:
     return {f: getattr(c, f) for f in ["id", "fy_code", "quarter", "section", "bsr_code", "challan_serial", "deposit_date", "tax_amount",
-                                        "interest", "late_fee", "notes", "created_by"]}
+                                        "interest", "late_fee", "notes", "journal_id", "created_by"]}
+
+
+def post_challan(db: Session, scope: Scope, c: TdsChallan, bank_account_id: int) -> JournalEntry:
+    """Dr TDS payable (tax) and interest/penalty expense, Cr bank. Pending approval like every other journal."""
+    if c.journal_id:
+        raise HTTPException(status_code=409, detail="This challan is already posted to the books")
+    bank = scoped_account(db, scope, bank_account_id)
+    if not bank.is_bank:
+        raise HTTPException(status_code=422, detail="Not a bank account")
+    tax, extra = money(c.tax_amount), money(c.interest) + money(c.late_fee)
+    lines = [Line(account_id=account_by_role(db, scope, "TDS_PAYABLE").id, debit=tax, memo=f"TDS {c.section} {c.fy_code} {c.quarter}")]
+    if extra:
+        lines.append(Line(account_id=account_by_role(db, scope, "STATUTORY_PENALTY").id, debit=extra, memo="Interest / late fee on TDS"))
+    lines.append(Line(account_id=bank.id, credit=tax + extra, memo=f"BSR {c.bsr_code} serial {c.challan_serial}"))
+    entry = build_journal(db, scope, entry_date=c.deposit_date, lines=lines, voucher_type="Payment", source_type="TDS_CHALLAN",
+                          source_id=c.id, source_reference=f"{c.bsr_code}/{c.challan_serial}", idempotency_key=f"TDS_CHALLAN:{c.id}",
+                          narration=f"TDS deposit {c.section} {c.fy_code} {c.quarter}")
+    c.journal_id = entry.id
+    audit(db, scope, "TDS_CHALLAN_POSTED", "tds_challan", c.id, {"journal_id": entry.id})
+    return entry
 
 
 @router.get("/deductions")
@@ -126,13 +154,31 @@ def summary(fy: str, scope: Scope = Depends(get_scope), db: Session = Depends(ge
 @router.post("/challans", status_code=201)
 def add_challan(data: ChallanIn, scope: Scope = Depends(require_roles(*ROLES)), db: Session = Depends(get_db)):
     quarter_range(data.fy_code, data.quarter)
+    bank_account_id = data.bank_account_id
+    if bank_account_id:
+        b = scoped_account(db, scope, bank_account_id)
+        if not b.is_bank:
+            raise HTTPException(status_code=422, detail="Not a bank account")
     if db.query(TdsChallan).filter(TdsChallan.company_id == scope.company_id, TdsChallan.bsr_code == data.bsr_code,
                                    TdsChallan.deposit_date == data.deposit_date, TdsChallan.challan_serial == data.challan_serial).first():
         raise HTTPException(status_code=409, detail="This challan is already recorded")
-    c = TdsChallan(tenant_id=scope.tenant_id, company_id=scope.company_id, created_by=scope.actor, **data.model_dump())
+    c = TdsChallan(tenant_id=scope.tenant_id, company_id=scope.company_id, created_by=scope.actor, **data.model_dump(exclude={"bank_account_id"}))
     db.add(c)
     db.flush()
     audit(db, scope, "TDS_CHALLAN_RECORDED", "tds_challan", c.id, {"amount": c.tax_amount, "section": c.section})
+    if bank_account_id:
+        post_challan(db, scope, c, bank_account_id)
+    db.commit()
+    return ser_challan(c)
+
+
+@router.post("/challans/{challan_id}/post", status_code=201)
+def post_existing_challan(challan_id: int, data: PostChallanIn, scope: Scope = Depends(require_roles(*ROLES)), db: Session = Depends(get_db)):
+    """For challans recorded before they were linked to the ledger: posts them now, so TDS payable is cleared."""
+    c = db.query(TdsChallan).filter(TdsChallan.id == challan_id, TdsChallan.company_id == scope.company_id).with_for_update().first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Challan not found")
+    post_challan(db, scope, c, data.bank_account_id)
     db.commit()
     return ser_challan(c)
 
