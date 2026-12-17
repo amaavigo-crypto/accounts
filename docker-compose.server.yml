@@ -1,0 +1,62 @@
+# Server setup (Neon database, no local Postgres). Run through deploy/docker-deploy.sh, which sets the variables.
+# Live and staging are two copies of this file in two folders with different APP_NAME and HOST_PORT.
+name: ${APP_NAME:-accounts}
+
+services:
+  api:
+    build: ./backend
+    image: ${APP_NAME:-accounts}-api:${APP_TAG:-latest}
+    env_file: ./backend/.env
+    environment:
+      APP_ENV: production
+    volumes:
+      - uploads:/app/uploads
+    init: true
+    restart: unless-stopped
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/', timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ""
+    image: ${APP_NAME:-accounts}-web:${APP_TAG:-latest}
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 128m
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
+  # Daily reminder drafts. Only on the live copy (COMPOSE_PROFILES=jobs); staging leaves it off
+  # so reminders are not generated twice.
+  scheduler:
+    profiles: ["jobs"]
+    build: ./backend
+    image: ${APP_NAME:-accounts}-api:${APP_TAG:-latest}
+    env_file: ./backend/.env
+    environment:
+      APP_ENV: production
+    command: ["python", "-m", "app.scheduler"]
+    depends_on:
+      api:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    mem_limit: 512m
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  uploads:
